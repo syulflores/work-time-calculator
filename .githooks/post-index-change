@@ -7,9 +7,10 @@ test -z "${GIT_INDEX_FILE:-}" || exit 0
 # linked worktrees use a .git file and need discovery instead.
 gitdir=${GIT_DIR:-.git}
 test -d "$gitdir" || gitdir=$(git rev-parse --absolute-git-dir)
-state=$gitdir/semver-release
+state=$gitdir/semver/semver-release
+test -d "$state" || state=$gitdir/semver-release
 test -f "$state/engine" && test -f "$state/phase" || exit 0
 IFS= read -r phase < "$state/phase"
 test "$phase" = rebase || exit 0
-test ! -d "$gitdir/semver-command-lock" || exit 0
+test ! -d "$gitdir/semver/semver-command-lock" && test ! -d "$gitdir/semver-command-lock" || exit 0
 sh "$state/engine" --auto-continue

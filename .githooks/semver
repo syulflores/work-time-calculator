@@ -1,7 +1,7 @@
 #!/bin/sh
 # Manual installation, updates, uninstallation, synchronization, and recovery.
 set -eu
-semver_version='0.24.3'
+semver_version='0.26.1'
 
 usage() {
     cat <<'EOF'
@@ -14,10 +14,11 @@ Choose one option per invocation; no arguments prints this help.
   -v, --version    Show the hooks script version (not the product version).
   -i, --install    Enable hooks for this clone and initialize missing project files.
   -u, --update     Update hook scripts from the source repository's default branch.
-  -U, --uninstall  Restore saved local Git settings and disable these hooks.
+      --uninstall  Restore saved local Git settings and disable these hooks.
   -s, --sync       Synchronize history and prepare a release, or resume active work.
   -c, --continue   Resume synchronization after resolving and staging conflicts.
   -a, --abort      Abort active work, retaining completed synchronization.
+      --clear-lock Move the command lock aside after confirming all Git operations have stopped.
 
 Use git semver -h: Git intercepts git semver --help and displays the alias.
 Short options are case-sensitive and cannot be combined.
@@ -32,7 +33,7 @@ case "${1:-}" in
     -v|--version)
         test "$#" -eq 1 || { echo 'SemVer: Unexpected version arguments.' >&2; exit 1; }
         printf 'git-semver-hooks %s\n' "$semver_version"; exit 0 ;;
-    -i|--install|-u|--update|-U|--uninstall|-s|--sync|-c|--continue|-a|--abort|--auto-continue) ;;
+    -i|--install|-u|--update|--uninstall|-s|--sync|-c|--continue|-a|--abort|--auto-continue|--clear-lock) ;;
     *) printf 'SemVer: Unknown option: %s\n' "$1" >&2; usage >&2; exit 1 ;;
 esac
 # Update from the source repository's default branch, independently of origin.
@@ -40,11 +41,52 @@ update_source=https://github.com/syulflores/git-semver-hooks.git
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 gitdir=$(git rev-parse --absolute-git-dir)
-state=$gitdir/semver-release
+semver_dir=$gitdir/semver
+state=$semver_dir/semver-release
+
+# Lock recovery must run before loading the saved engine or acquiring the lock.
+if test "$1" = --clear-lock; then
+    if test "$#" -ne 1; then
+        echo 'SemVer: Unexpected clear-lock arguments.' >&2
+        exit 1
+    fi
+    if test -L "$semver_dir"; then
+        echo "SemVer: Cannot use symbolic link $semver_dir." >&2
+        exit 1
+    fi
+    for lock in "$semver_dir/semver-command-lock" "$gitdir/semver-command-lock"; do
+        if test -L "$lock" || { test -e "$lock" && test ! -d "$lock"; }; then
+            echo "SemVer: Expected a lock directory at $lock. Inspect that path before retrying." >&2
+            exit 1
+        fi
+    done
+    cleared=false
+    for lock in "$semver_dir/semver-command-lock" "$gitdir/semver-command-lock"; do
+        test -d "$lock" || continue
+        mkdir -p "$semver_dir"
+        backup=$(mktemp -d "$semver_dir/semver-command-lock.stale.XXXXXX")
+        if ! mv "$lock" "$backup/"; then
+            rmdir "$backup"
+            exit 1
+        fi
+        echo "SemVer: Command lock moved to $backup/semver-command-lock."
+        cleared=true
+    done
+    if test "$cleared" = true; then
+        echo 'SemVer: Retry the command that was blocked. If this happened after a commit, run git semver --sync.'
+    else
+        echo 'SemVer: No command lock to clear.'
+    fi
+    exit 0
+fi
 
 # Recovery uses the dispatcher and hook definitions captured before any rebase.
-if test -f "$state/engine" && test "${SEMVER_ENGINE_ACTIVE:-}" != 1; then
-    SEMVER_ENGINE_ACTIVE=1 exec sh "$state/engine" "$@"
+if test "${SEMVER_ENGINE_ACTIVE:-}" != 1; then
+    for engine in "$state/engine" "$gitdir/semver-release/engine"; do
+        if test -f "$engine"; then
+            SEMVER_ENGINE_ACTIVE=1 exec sh "$engine" "$@"
+        fi
+    done
 fi
 definitions=$root/.githooks/post-commit
 test ! -f "$state/post-commit" || definitions=$state/post-commit
@@ -60,6 +102,8 @@ unset SEMVER_LOAD_FUNCTIONS
 trap semver_unlock 0
 semver_init
 semver_lock "$1"
+semver_migrate_state "$1"
+semver_refresh_alias
 
 initialize_project_files() {
     # The dispatcher stores the hooks version, not the installed product version.
@@ -171,7 +215,7 @@ update() (
         test ! -e "$file" || test -f "$file" || fail "Cannot update non-file $file."
     done
 
-    update_tmp=$(mktemp -d "$gitdir/semver-update.XXXXXX")
+    update_tmp=$(mktemp -d "$semver_dir/semver-update.XXXXXX")
     update_backup=
     update_applying=false
     update_cleanup() {
@@ -318,32 +362,40 @@ update() (
             esac
         fi
     done
-    if test -z "$changed_files"; then
-        echo 'SemVer: updated to the most recent version.'
-        exit 0
+    if test -n "$changed_files"; then
+        update_backup=$(mktemp -d "$semver_dir/semver-update-backup.XXXXXX")
+        for file in $changed_files; do
+            mkdir -p "$update_backup/$(dirname "$file")"
+            test ! -f "$file" || cp -p "$file" "$update_backup/$file"
+        done
+        update_applying=true
+        # Replace the dispatcher last, after downloading and validating everything.
+        for file in $changed_files; do
+            mkdir -p "$(dirname "$file")"
+            cp "$update_tmp/files/$file" "$file"
+            case "$file" in .githooks/*.conf) ;; .githooks/*) chmod +x "$file" ;; esac
+        done
+        for file in $changed_files; do
+            cmp -s "$file" "$update_tmp/files/$file" || fail "Cannot verify updated file $file."
+        done
+        update_applying=false
     fi
 
-    update_backup=$(mktemp -d "$gitdir/semver-update-backup.XXXXXX")
-    for file in $changed_files; do
-        mkdir -p "$update_backup/$(dirname "$file")"
-        test ! -f "$file" || cp -p "$file" "$update_backup/$file"
+    for backup in "$semver_dir/semver-update-backup" "$semver_dir"/semver-update-backup.*; do
+        if test -d "$backup" && test ! -L "$backup"; then
+            rm -rf "$backup" || echo "SemVer: could not remove update backup $backup." >&2
+        fi
     done
-    update_applying=true
-    # Replace the dispatcher last, after downloading and validating everything.
-    for file in $changed_files; do
-        mkdir -p "$(dirname "$file")"
-        cp "$update_tmp/files/$file" "$file"
-        case "$file" in .githooks/*.conf) ;; .githooks/*) chmod +x "$file" ;; esac
-    done
-    update_applying=false
-    echo 'SemVer: updated to the most recent version. Review and commit the updated files.'
-    echo "SemVer: previous files backed up in $update_backup."
+    if test -n "$changed_files"; then
+        echo 'SemVer: updated to the most recent version. Review and commit the updated files.'
+    else
+        echo 'SemVer: updated to the most recent version.'
+    fi
 )
 
-# Configuration belongs to the common Git directory, including in worktrees.
-install_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd)/semver-install
+# The installation backup is shared across linked worktrees.
 install_keys='alias.semver core.hooksPath semver.enabled push.followTags'
-installed_alias='!f() { p=$(git rev-parse --git-path semver-release/engine) || return; case "${1:-}" in ""|-h|--help|-v|--version|-i|-u|-U|-s|-c|-a) p=.githooks/semver ;; esac; if test ! -f "$p"; then p=.githooks/semver; fi; sh "$p" "$@"; }; f'
+installed_alias=$(semver_alias)
 
 is_semver_alias() {
     # Compare bootstrap commands without shell quoting, whitespace, or a final ;.
@@ -605,7 +657,7 @@ case "${1:-}" in
         ;;
     # The dispatcher may have replaced itself; do not read from it again.
     --update|-u) update "$@"; exit ;;
-    --uninstall|-U) uninstall "$@" ;;
+    --uninstall) uninstall "$@" ;;
     --sync|-s)
         test "$#" -eq 1 || fail 'Unexpected sync arguments.'
         if test -d "$state"; then continue_operation

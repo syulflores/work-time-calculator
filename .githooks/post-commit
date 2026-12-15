@@ -4,9 +4,9 @@
 fail() { echo "SemVer: $*" >&2; exit 1; }
 
 semver_init() {
-    state=$gitdir/semver-release
-    draft=$gitdir/semver-draft
-    pending=$gitdir/semver-pending
+    state=$semver_dir/semver-release
+    draft=$semver_dir/semver-draft
+    pending=$semver_dir/semver-pending
     config=$root/.githooks/semver.conf
     test ! -f "$state/config" || config=$state/config
     test -f "$config" || fail 'Missing .githooks/semver.conf.'
@@ -38,19 +38,91 @@ semver_init() {
 }
 
 semver_lock() {
-    lock=$gitdir/semver-command-lock
-    if ! mkdir "$lock" 2>/dev/null; then
-        test "${1:-}" != --auto-continue || exit 0
-        fail 'Another SemVer command is running (or a crashed command left .git/semver-command-lock).'
+    test ! -L "$semver_dir" || fail "Cannot use symbolic link $semver_dir."
+    mkdir -p "$semver_dir"
+    legacy_lock=$gitdir/semver-command-lock
+    lock=$semver_dir/semver-command-lock
+    if test -e "$legacy_lock" || test -L "$legacy_lock"; then
+        semver_lock_blocked "$legacy_lock" "${1:-}"
+    fi
+    if ! lock_error=$(mkdir "$lock" 2>&1); then
+        semver_lock_blocked "$lock" "${1:-}" "$lock_error"
     fi
     semver_lock_owned=true
     trap 'exit 130' 1 2 15
 }
+
+semver_lock_blocked() {
+    test "$2" != --auto-continue || exit 0
+    if test -d "$1" && test ! -L "$1"; then
+        echo "SemVer: Another SemVer command is running (or a crashed command left $1)." >&2
+        echo 'SemVer: If you have confirmed all Git and SemVer operations in this checkout have stopped, run git semver --clear-lock, then retry.' >&2
+        exit 1
+    fi
+    fail "Cannot create the SemVer command lock at $1. ${3:-Inspect that path before retrying.}"
+}
+
 semver_unlock() {
     test "${semver_lock_owned:-false}" = true || return 0
-    test ! -f "$lock/git-config" || rm -f "$lock/git-config" "$lock/tracking"
-    rmdir "$lock"
+    if test "${legacy_lock_owned:-false}" = true; then
+        rmdir "$legacy_lock" || return 1
+    fi
+    rm -f "$lock/git-config" "$lock/tracking" || return 1
+    rmdir "$lock" || return 1
     semver_lock_owned=false
+}
+
+semver_migrate_path() (
+    test ! -L "$1" || fail "Cannot migrate symbolic link $1."
+    test -e "$1" || exit 0
+    destination=$2/${1##*/}
+    if test -e "$destination" || test -L "$destination"; then
+        fail "Both $1 and $destination exist. Inspect them before retrying."
+    fi
+    mv "$1" "$2/"
+)
+
+semver_migrate_state() {
+    # A saved engine can only recover a transaction in its original layout.
+    test ! -e "$gitdir/semver-release" && test ! -L "$gitdir/semver-release" ||
+        fail 'Finish or abort synchronization in the original layout first.'
+    for entry in "$gitdir/semver-pending" "$gitdir/semver-draft" "$gitdir/semver-ready" \
+        "$gitdir/semver-update-backup" "$gitdir"/semver-update-backup.* \
+        "$gitdir"/semver-update.* "$gitdir"/semver-command-lock.stale.*; do
+        if test -e "$entry" || test -L "$entry"; then
+            if test "${legacy_lock_owned:-false}" != true; then
+                mkdir "$legacy_lock" || semver_lock_blocked "$legacy_lock" "${1:-}"
+                legacy_lock_owned=true
+            fi
+            semver_migrate_path "$entry" "$semver_dir"
+        fi
+    done
+    if test "${legacy_lock_owned:-false}" = true; then
+        rmdir "$legacy_lock"
+        legacy_lock_owned=false
+    fi
+    common_gitdir=$(cd "$(git rev-parse --git-common-dir)" && pwd)
+    install_dir=$common_gitdir/semver/semver-install
+    test ! -L "$common_gitdir/semver" || fail "Cannot use symbolic link $common_gitdir/semver."
+    if test -e "$common_gitdir/semver-install" || test -L "$common_gitdir/semver-install"; then
+        mkdir -p "$common_gitdir/semver"
+        semver_migrate_path "$common_gitdir/semver-install" "$common_gitdir/semver"
+    fi
+}
+
+semver_alias() {
+    printf '%s\n' '!f() { p=$(git rev-parse --git-path semver/semver-release/engine) || return; if test ! -f "$p"; then p=$(git rev-parse --git-path semver-release/engine) || return; fi; case "${1:-}" in ""|-h|--help|-v|--version|-i|-u|-U|-s|-c|-a|--clear-lock) p=.githooks/semver ;; esac; if test ! -f "$p"; then p=.githooks/semver; fi; sh "$p" "$@"; }; f'
+}
+
+semver_refresh_alias() {
+    current_alias=$(git config --local --get-all alias.semver || :)
+    legacy_alias='!f() { p=$(git rev-parse --git-path semver-release/engine) || return; case "${1:-}" in ""|-h|--help|-v|--version|-i|-u|-U|-s|-c|-a'
+    legacy_alias_end=') p=.githooks/semver ;; esac; if test ! -f "$p"; then p=.githooks/semver; fi; sh "$p" "$@"; }; f'
+    case "$current_alias" in
+        "$legacy_alias$legacy_alias_end"|"$legacy_alias|--clear-lock$legacy_alias_end")
+            git config --local --replace-all alias.semver "$(semver_alias)"
+            ;;
+    esac
 }
 
 clean() { test -z "$(git -c core.hooksPath=/dev/null status --porcelain)" || fail 'Commit or stash all working changes, including untracked files, first.'; }
@@ -292,7 +364,7 @@ mark_ready() {
     {
         printf '%s\n' "$ready_head" "$branch" "$remote" "$destination" "$fetch_url" "$target" "$remote_integrated"
     } > "$state/ready"
-    mv "$state/ready" "$gitdir/semver-ready"
+    mv "$state/ready" "$semver_dir/semver-ready"
 }
 
 assert_unpublished() {
@@ -686,6 +758,7 @@ if test "${SEMVER_LOAD_FUNCTIONS:-}" = 1; then return 0; fi
 set -eu
 test "$(git config --get semver.enabled || :)" = true || exit 0
 gitdir=$(git rev-parse --absolute-git-dir)
+semver_dir=$gitdir/semver
 for operation in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
     test ! -e "$gitdir/$operation" || exit 0
 done
@@ -708,6 +781,8 @@ semver_init
 branch=$(git symbolic-ref --quiet --short HEAD) || exit 0
 enabled_branch "$branch" || exit 0
 semver_lock
+semver_migrate_state
+semver_refresh_alias
 
 # Fetch once, refresh release metadata, and leave code integration to --sync.
 : > "$pending"
