@@ -1,5 +1,5 @@
 <!doctype html>
-<html class="weekly">
+<html lang="en" class="weekly">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -11,25 +11,37 @@
     <header>
       <div class="heading-row">
         <button id="closeSettings" class="icon-button" type="button" aria-label="Back to calculator" title="Back to calculator" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 6 9 12 15 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
-        <div class="heading-text">
-          <h2 id="pageTitle">Work Time Left</h2>
-          <div id="modeRow" class="mode-row">
-            <button id="periodToggle" class="refresh-button" type="button" title="Switch to daily calculation">Weekly</button>
-            <p id="modeSubtitle">Mode: Manual</p>
-          </div>
+        <h1 id="pageTitle">Work Time Left</h1>
+        <button id="openSettings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-controls="settingsPage" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></button>
+      </div>
+      <div id="modeRow">
+        <div class="mode-row">
+          <button id="periodToggle" class="refresh-button" type="button" title="Switch to daily calculation">Weekly</button>
+          <p id="modeSubtitle">Mode: Manual</p>
+          <button id="refresh" class="refresh-button" type="button" aria-describedby="status">Recalculate</button>
         </div>
-        <button id="refresh" class="refresh-button" type="button">Recalculate</button>
-        <button id="openSettings" class="icon-button" type="button" aria-label="Settings" title="Settings" aria-controls="settingsPage" aria-expanded="false">&#9881;&#65038;</button>
+        <p id="status" role="status"></p>
       </div>
     </header>
     <main id="calculatorPage">
-    <div id="status" role="status">
-      Enter your clock-in, paid targets, and total unpaid time for the week.
-    </div>
-    <section id="dailyInputs" class="settings calculator-inputs" hidden>
+    <dl class="metrics" data-ready="false">
+      <div>
+        <dt>Projected clock-out</dt>
+        <dd id="out">Enter today's clock-in</dd>
+      </div>
+      <div>
+        <dt id="remainingLabel">Working time left</dt>
+        <dd id="remaining">—</dd>
+      </div>
+      <div id="earlierPaidMetric" hidden>
+        <dt>Earlier paid time</dt>
+        <dd id="earlierPaid">—</dd>
+      </div>
+    </dl>
+    <section id="dailyInputs" hidden aria-label="Daily time inputs">
       <div class="input-row">
         <div class="input-heading">
-          <label id="clockOverrideLabel" class="override-label" hidden data-tooltip="Manual override"><input id="manualEnabled" type="checkbox" aria-label="Manual clock-in override" /></label>
+          <label id="clockOverrideLabel" class="override-label" hidden><input id="manualEnabled" type="checkbox" aria-label="Manual clock-in override" /></label>
           <div class="field-label">
             <label for="manualIn">Clock-in</label>
             <button id="clockHelpButton" class="info-button" type="button" aria-label="About clock-in" aria-expanded="false" aria-controls="clockHelp">&#9432;</button>
@@ -43,7 +55,7 @@
       </div>
       <div class="input-row">
         <div class="input-heading">
-          <label id="unpaidOverrideLabel" class="override-label" data-tooltip="Manual override" hidden><input id="unpaidOverride" type="checkbox" aria-label="Manual unpaid time override" /></label>
+          <label id="unpaidOverrideLabel" class="override-label" hidden><input id="unpaidOverride" type="checkbox" aria-label="Manual unpaid time override" /></label>
           <div class="field-label">
             <label for="break" id="breakLabel">Unpaid time (Min)</label>
             <button id="unpaidHelpButton" class="info-button" type="button" aria-label="About unpaid time" aria-expanded="false" aria-controls="unpaidHelp">&#9432;</button>
@@ -57,26 +69,38 @@
       </div>
       <div class="input-row">
         <div class="input-heading"><span>Paid target today</span></div>
-        <button id="editTarget" class="settings-link" type="button">Set this in settings</button>
+        <button id="editTarget" class="settings-link" type="button">Edit target</button>
         <span id="worked">480 Min</span>
       </div>
     </section>
-    <section id="weeklyInputs" aria-label="Weekly time inputs"><div class="week-scroll"><table id="weekTable"></table></div><p id="weekHelp" class="foot"></p></section>
-    <div class="metrics">
-      <div class="metric-result">
-        <small id="remainingLabel">Working time until projected clock-out</small><strong id="remaining">?</strong>
+    <section id="weeklyInputs" aria-label="Weekly time inputs">
+      <div class="week-scroll" tabindex="0" role="region" aria-label="Weekly time grid">
+        <table id="weekTable"><caption id="period"></caption></table>
       </div>
-      <div class="metric-result"><small>Projected clock-out</small><strong id="out">Enter today's clock-in</strong></div>
-    </div>
-    <p id="period"></p>
+    </section>
     <p id="detail"></p>
-    <p class="foot" id="foot">
-      The estimate is not an official payroll total. This extension does not clock you in or out.
+    <p class="foot" id="paychexUpdate" hidden>
+      Last Updated: <span id="paychexUpdatedAt"></span><br />
+      Open or reload your Paychex timecard to update.
     </p>
+    <footer>
+      <details class="disclosure" id="weeklyHelpDisclosure" hidden>
+        <summary>How weekly entries work</summary>
+        <p id="weekHelp"></p>
+      </details>
+      <details class="disclosure" id="calculatorNotice">
+        <summary>Privacy and payroll notice</summary>
+        <p>The estimate is not an official payroll total. This extension does not clock you in or out.</p>
+        <p id="paychexNotice" hidden>
+          Sign in on the Paychex website and keep your timecard open. The extension never accesses, uses, or stores your password.
+          Paychex access is read-only. The extension saves the latest timecard data on this device.
+        </p>
+      </details>
+    </footer>
     </main>
     <section id="settingsPage" hidden aria-label="Calculator settings">
-      <div class="settings">
-        <label for="darkMode">Dark mode<input id="darkMode" class="theme-switch" type="checkbox" role="switch" /></label>
+      <fieldset class="settings">
+        <legend>Calculation</legend>
         <label>Mode<select id="mode" aria-label="Calculator mode"><option value="manual" selected>Manual</option></select></label>
         <label>Calculate for
           <select id="periodMode"><option value="week">Week</option><option value="day">Day</option></select>
@@ -87,21 +111,37 @@
         <label><span id="dailyTargetLabel">Daily target (Hrs)</span>
           <input id="dailyTarget" type="number" min="0" max="24" step="any" value="8" />
         </label>
-        <label>Time units
-          <select id="timeUnit"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="hoursMinutes">Hours:Minutes</option></select>
-        </label>
         <label>Weekly paid-time entry
           <select id="weeklyPaidEntry"><option value="duration">Paid duration</option><option value="clockOut">Clock-out time</option></select>
-        </label>
-        <label>Countdown
-          <select id="countdownMode"><option value="working">Working hours</option><option value="elapsed">Elapsed time</option></select>
         </label>
         <label id="weekStartSetting">Week starts
           <select id="start"><option value="0">Sunday</option><option value="1">Monday</option><option value="6">Saturday</option></select>
         </label>
-      </div>
-      <p class="foot">Time units apply to targets, unpaid time, and duration results. Clock times keep their usual format. Settings save automatically.</p>
+      </fieldset>
+      <fieldset class="settings">
+        <legend>Display</legend>
+        <label>Theme
+          <select id="themePalette">
+            <option value="blue">Slate Blue</option>
+            <option value="gray">Graphite Gray</option>
+            <option value="bronze">Warm Bronze</option>
+            <option value="green">Deep Green</option>
+            <option value="red">Burgundy Red</option>
+            <option value="purple">Dusty Purple</option>
+            <option value="gold">Muted Gold</option>
+          </select>
+        </label>
+        <label>Time units
+          <select id="timeUnit"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="hoursMinutes">Hours:Minutes</option></select>
+        </label>
+        <label>Countdown
+          <select id="countdownMode"><option value="working">Working hours</option><option value="elapsed">Elapsed time</option></select>
+        </label>
+        <label for="darkMode">Dark mode<input id="darkMode" class="theme-switch" type="checkbox" role="switch" /></label>
+      </fieldset>
+      <p class="foot">Time units apply to durations. Settings save automatically.</p>
     </section>
+    <div id="overrideTooltip" aria-hidden="true" hidden>Manual override</div>
     <script src="popup.js"></script>
   </body>
 </html>

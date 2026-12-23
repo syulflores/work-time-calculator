@@ -25,7 +25,8 @@ function configureDurationInput(input) {
     input.removeAttribute("pattern");
   }
 }
-const fmt = (secs) => `${hoursMinutes() ? durationValue(secs) : Number((Math.max(0, secs) / unitSeconds()).toFixed(2))} ${unitLabel()}`;
+const fmt = (secs) => hoursMinutes() ? durationValue(secs) :
+  `${Number((Math.max(0, secs) / unitSeconds()).toFixed(2))} ${unitLabel()}`;
 const dateTime = (ms) =>
   new Date(ms).toLocaleString([], {
     weekday: "short",
@@ -82,9 +83,7 @@ const periodValues = {
 
 function refreshManual() {
   data = { entries: [] };
-  setStatus(isDaily()
-    ? "Enter your first clock-in, target, and total unpaid time today."
-    : "Enter your clock-in, paid targets, and total unpaid time for the week.");
+  setStatus("");
   calculate();
 }
 
@@ -110,19 +109,18 @@ function refresh(requestAccess = false) {
   $("modeSubtitle").textContent = `Mode: ${modes[$("mode").value].label}`;
   $("clockProviderHelp").hidden = isManual();
   $("unpaidProviderHelp").hidden = isManual();
-  setStatus(isManual() ? "Recalculating..." : "Refreshing...");
+  setStatus(isManual() ? "" : "Reading Paychex timecard…");
   data = null;
   $("refresh").disabled = false;
   updateUnpaidInput();
   updateClockInput();
   $("providerClockIn").textContent = "?";
   $("refresh").textContent = isManual() ? "Recalculate" : "Refresh from Paychex";
-  $("foot").textContent = isManual()
-    ? "The estimate is not an official payroll total. This extension does not clock you in or out."
-    : "Read-only. The estimate is not an official payroll total. Keep Paychex open and signed in. This extension does not clock you in or out.";
+  $("paychexNotice").hidden = isManual();
   for (const id of ["worked", "remaining", "out"]) $(id).textContent = "?";
   $("period").textContent = "";
   $("detail").textContent = "";
+  $("paychexUpdate").hidden = true;
   calculate();
   const requestId = refreshId;
   integrationQueue = integrationQueue.catch(() => {}).then(async () => {
@@ -132,14 +130,14 @@ function refresh(requestAccess = false) {
         const tabs = await chrome.tabs.query({ url: modes[mode].url });
         if (requestId !== refreshId) return;
         if (!tabs.length) {
-          setStatus("Open Paychex, sign in, and open your timecard, then click Refresh from Paychex.", true);
+          setStatus("Sign in to Paychex and open your timecard, then refresh.", true);
           return;
         }
       }
       const granted = await access;
       if (granted?.error) throw granted.error;
       if (!granted) {
-        if (requestId === refreshId) setStatus("Paychex site access is required. Click Refresh from Paychex and allow access. If access stays blocked, enable it in Chrome's extension settings under Site access.", true);
+        if (requestId === refreshId) setStatus("Refresh to allow Paychex access. If Chrome doesn't prompt you, enable Paychex under Site access in the extension settings.", true);
         return;
       }
       if (requestId !== refreshId) return;
@@ -154,7 +152,7 @@ function refresh(requestAccess = false) {
       if (requestId !== refreshId) return;
       await modes[mode].refresh();
     } catch (error) {
-      if (requestId === refreshId) setStatus("Notice: " + error.message, true);
+      if (requestId === refreshId) setStatus(error.message, true);
     }
   });
   return integrationQueue;
@@ -303,10 +301,12 @@ function weeklyPreviousPaid(dates, today, now) {
 function renderWeek(today) {
   $("dailyInputs").hidden = !isDaily();
   $("weeklyInputs").hidden = isDaily();
+  $("weeklyHelpDisclosure").hidden = isDaily();
   document.documentElement.classList.toggle("weekly", !isDaily());
   if (isDaily()) return;
   const dates = weekDates(), table = $("weekTable");
-  table.replaceChildren();
+  table.tHead?.remove();
+  table.tBodies[0]?.remove();
   const header = table.createTHead().insertRow();
   const corner = document.createElement("th"); corner.textContent = "Day"; header.append(corner);
   for (const date of dates) {
@@ -314,7 +314,10 @@ function renderWeek(today) {
     th.textContent = date.toLocaleDateString([], { weekday: "short" });
     const small = document.createElement("small");
     small.textContent = date.toLocaleDateString([], { month: "numeric", day: "numeric" }); th.append(small);
-    if (localDay(date) === today) th.className = "today";
+    if (localDay(date) === today) {
+      th.className = "today";
+      th.setAttribute("aria-current", "date");
+    }
     header.append(th);
   }
   const body = table.createTBody();
@@ -334,16 +337,26 @@ function renderWeek(today) {
         weeklyValues[mode][key][property] = value;
         chrome.storage.local.set({ weeklyValues }); calculate();
       };
+      const overrideKey = field + "Override";
+      const overridden = state.saved[overrideKey] === true;
+      if (!isManual()) {
+        const control = document.createElement("label"); control.className = "override-label";
+        const check = document.createElement("input"); check.type = "checkbox";
+        check.checked = overridden;
+        check.setAttribute("aria-label", `Manual override: ${name}`);
+        check.addEventListener("change", () => {
+          const focused = document.activeElement === check;
+          const rowIndex = row.rowIndex, cellIndex = cell.cellIndex;
+          save(overrideKey, check.checked);
+          // Recalculation redraws the weekly grid and replaces the checkbox.
+          if (focused) table.rows[rowIndex].cells[cellIndex].querySelector(".override-label input").focus({ preventScroll: true });
+        });
+        control.append(check); wrap.append(control);
+      }
       if (field === "paidTarget") {
-        if (!isManual()) {
-          const check = document.createElement("input"); check.type = "checkbox";
-          check.checked = state.saved.paidTargetOverride === true;
-          check.title = "Manual override"; check.setAttribute("aria-label", `Manual override: ${name}`);
-          check.addEventListener("change", () => save("paidTargetOverride", check.checked)); wrap.append(check);
-          if (!check.checked) {
-            const value = document.createElement("span"); value.textContent = fmt(weeklyPaidTarget(date));
-            wrap.append(value); cell.append(wrap); continue;
-          }
+        if (!isManual() && !overridden) {
+          const value = document.createElement("span"); value.textContent = fmt(weeklyPaidTarget(date));
+          wrap.append(value); cell.append(wrap); continue;
         }
         const input = document.createElement("input");
         configureDurationInput(input); input.min = "0"; input.step = "any";
@@ -355,12 +368,6 @@ function renderWeek(today) {
           save(field, input.value === "" ? null : durationSeconds(input.value));
         });
         wrap.append(input); cell.append(wrap); continue;
-      }
-      if (!isManual()) {
-        const check = document.createElement("input"); check.type = "checkbox";
-        check.checked = state.saved[field + "Override"] === true;
-        check.title = "Manual override"; check.setAttribute("aria-label", `Manual override: ${name}`);
-        check.addEventListener("change", () => save(field + "Override", check.checked)); wrap.append(check);
       }
       if (state.manual || field === "lastClockOut") {
         const input = document.createElement("input"); input.type = clock ? "time" : "number";
@@ -434,24 +441,24 @@ function calculate() {
     });
   $("worked").textContent = fmt(todayTarget);
   $("remainingLabel").textContent = $("countdownMode").value === "elapsed"
-    ? "Time until projected clock-out" : "Working time until projected clock-out";
-  $("remaining").textContent = estimate ? fmt(countdownSeconds(estimate)) : "?";
+    ? "Time until clock-out" : "Working time left";
+  $("remaining").textContent = estimate ? fmt(countdownSeconds(estimate)) : "—";
+  $("earlierPaidMetric").hidden = isDaily();
+  $("earlierPaid").textContent = fmt(previous);
   $("out").textContent = estimate ? dateTime(estimate.out) : validStart && !isDaily() ? "Target exceeds this week's planned hours" : "Enter today's clock-in";
-  $("period").textContent = isDaily() ? "" : "Workweek: " + first + " through " + last;
+  $("out").closest(".metrics").dataset.ready = String(Boolean(estimate));
+  $("period").textContent = isDaily() ? "" :
+    new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" }).formatRange(begin, lastDay);
   $("detail").textContent =
-    (isDaily() ? "" : "Earlier paid time: " + fmt(previous) + ". ") +
     (completedToday ? "Today's paid time: " + fmt(completedToday.paid) + ". " : "") +
-    (isManual() ? "Include all unpaid breaks for today, taken or planned. " :
-      (takenUnpaid === null ? "Unpaid time unavailable. Using your entered total. " : "")) +
-    (start !== null && !validStart ? "Clock-in must not be in the future. " : "") +
-    (data?.warning || "");
+    (!isManual() && takenUnpaid === null ? "Unpaid time unavailable. Using your entered total. " : "") +
+    (start !== null && !validStart ? "Clock-in must not be in the future. " : "");
 }
 
 async function refreshPaychex() {
   const requestId = refreshId;
   const btn = $("refresh");
   btn.disabled = true;
-  setStatus("Checking captured Paychex timecard…");
   try {
     const tabs = await chrome.tabs.query({
       url: "https://paychex.centralservers.com/*",
@@ -489,31 +496,26 @@ async function refreshPaychex() {
       source: "paychex",
     }).catch((error) => {
       if (/receiving end does not exist|could not establish connection/i.test(error.message)) {
-        throw Error("Open your Paychex timecard or reload it, then click Refresh from Paychex.");
+        throw Error("Open or reload your Paychex timecard, then refresh.");
       }
       throw error;
     });
     if (r?.error) throw Error(r.error);
     if (!Array.isArray(r?.entries) || r.source !== "paychex" || !r.inputs)
       throw Error(
-        "No timecard captured. Leave Paychex open, reload its timecard page, and click Refresh again.",
+        "No timecard data yet. Reload the timecard in Paychex, then refresh.",
       );
     if (requestId !== refreshId) return;
     data = r;
-    data.warning =
-      "Data captured from Paychex on " +
-      new Date(r.at).toLocaleString([], {
-        weekday: "short", year: "numeric", month: "short", day: "numeric",
-        hour: "numeric", minute: "2-digit", second: "2-digit",
-      }) +
-      ". Reload the Paychex timecard to update.";
-    setStatus(
-      `Loaded ${isDaily() ? r.inputs.todayRecords : r.entries.length} records from Paychex.${r.inputs.todayRecords ? "" : " No records for today; open today's timecard in Paychex and refresh."}`,
-      !r.inputs.todayRecords,
-    );
+    $("paychexUpdatedAt").textContent = new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    $("paychexUpdate").hidden = false;
+    const count = isDaily() ? r.inputs.todayRecords : r.entries.length;
+    setStatus(r.inputs.todayRecords
+      ? `${count} timecard ${count === 1 ? "record" : "records"} loaded.`
+      : "No records for today. Open today's timecard in Paychex, then refresh.", !r.inputs.todayRecords);
     calculate();
   } catch (e) {
-    if (requestId === refreshId) setStatus("Notice: " + e.message, true);
+    if (requestId === refreshId) setStatus(e.message, true);
   } finally {
     if (requestId === refreshId) btn.disabled = false;
   }
@@ -525,6 +527,7 @@ async function refreshPaychex() {
     "weeklyPaidEntry",
     "weeklyValues",
     "darkMode",
+    "themePalette",
     "mode",
     "periodMode",
     "dailyTarget",
@@ -540,11 +543,16 @@ async function refreshPaychex() {
     "unpaidOverride",
     "paychexUnpaidOverride",
   ]);
-  function applyTheme(dark) {
+  function applyTheme(dark, palette) {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    $("themePalette").value = palette;
+    palette = $("themePalette").value || "blue";
+    $("themePalette").value = palette;
+    document.documentElement.dataset.palette = palette;
     $("darkMode").checked = dark;
     try {
       localStorage.setItem("darkMode", String(dark));
+      localStorage.setItem("themePalette", palette);
     } catch {
       // Saving in chrome.storage still works without the optional paint cache.
     }
@@ -560,12 +568,15 @@ async function refreshPaychex() {
     calculate();
   });
   weeklyValues = saved.weeklyValues || {};
-  applyTheme(saved.darkMode === true);
-  $("darkMode").addEventListener("change", () => {
-    const dark = $("darkMode").checked;
-    applyTheme(dark);
-    chrome.storage.local.set({ darkMode: dark });
-  });
+  applyTheme(saved.darkMode === true, saved.themePalette);
+  for (const id of ["themePalette", "darkMode"]) {
+    $(id).addEventListener("change", () => {
+      const darkMode = $("darkMode").checked;
+      const themePalette = $("themePalette").value;
+      applyTheme(darkMode, themePalette);
+      chrome.storage.local.set({ darkMode, themePalette });
+    });
+  }
   $("mode").replaceChildren();
   for (const [value, mode] of Object.entries(modes)) {
     const option = document.createElement("option");
@@ -640,13 +651,56 @@ async function refreshPaychex() {
     $("calculatorPage").hidden = show;
     $("settingsPage").hidden = !show;
     $("openSettings").hidden = show;
-    $("refresh").hidden = show;
     $("closeSettings").hidden = !show;
     $("openSettings").setAttribute("aria-expanded", String(show));
     $("pageTitle").textContent = show ? "Settings" : "Work Time Left";
     $("modeRow").hidden = show;
     (show ? $("closeSettings") : $("openSettings")).focus();
   }
+  const overrideTooltip = $("overrideTooltip");
+  let tooltipAnchor = null;
+  let dismissedOverride = null;
+  function hideOverrideTooltip() {
+    tooltipAnchor = null;
+    overrideTooltip.hidden = true;
+  }
+  function updateOverrideTooltip(anchor) {
+    const name = anchor?.querySelector("input").getAttribute("aria-label") ?? null;
+    if (name !== dismissedOverride) dismissedOverride = null;
+    if (anchor === tooltipAnchor) return;
+    hideOverrideTooltip();
+    if (!anchor || name === dismissedOverride) return;
+    tooltipAnchor = anchor;
+    const bounds = anchor.getBoundingClientRect();
+    overrideTooltip.hidden = false;
+    const left = Math.max(4, Math.min(bounds.left, window.innerWidth - overrideTooltip.offsetWidth - 4));
+    const top = bounds.bottom + 4 + overrideTooltip.offsetHeight <= window.innerHeight
+      ? bounds.bottom + 4 : bounds.top - overrideTooltip.offsetHeight - 4;
+    overrideTooltip.style.left = `${left}px`;
+    overrideTooltip.style.top = `${Math.max(4, top)}px`;
+  }
+  function dismissOverrideTooltip(anchor) {
+    // The accessible name stays stable if the weekly table replaces the control.
+    dismissedOverride = anchor.querySelector("input").getAttribute("aria-label");
+    hideOverrideTooltip();
+  }
+  document.addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "touch") updateOverrideTooltip(event.target.closest(".override-label"));
+  });
+  document.addEventListener("focusin", (event) => {
+    if (event.target.matches(":focus-visible")) updateOverrideTooltip(event.target.closest(".override-label"));
+    else hideOverrideTooltip();
+  });
+  document.addEventListener("click", (event) => {
+    const anchor = event.target.closest(".override-label");
+    if (anchor) dismissOverrideTooltip(anchor);
+  }, true);
+  $("calculatorPage").addEventListener("pointerleave", () => updateOverrideTooltip(null));
+  document.addEventListener("scroll", hideOverrideTooltip, true);
+  window.addEventListener("blur", hideOverrideTooltip);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && tooltipAnchor) dismissOverrideTooltip(tooltipAnchor);
+  });
   for (const [buttonId, helpId] of [["clockHelpButton", "clockHelp"], ["unpaidHelpButton", "unpaidHelp"]]) {
     const button = $(buttonId), help = $(helpId);
     let pinned = false;

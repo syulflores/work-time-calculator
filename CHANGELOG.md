@@ -2,6 +2,10 @@
 
 All notable changes are documented here automatically by git-semver-hooks.
 
+## 0.10.0
+
+- feat: full redesign of the ui and added mutliple themes
+
 ## 0.9.4
 
 - fix: updated git-semver-hooks with newest changes
