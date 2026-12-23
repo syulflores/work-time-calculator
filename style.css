@@ -367,6 +367,28 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .settings label { justify-content: space-between; min-height: 40px; padding-block: 3px; }
 .settings :is(input:not([type="checkbox"]), select) { width: 42%; flex: 0 0 42%; }
 
+.privacy-settings { margin-top: 16px; }
+.privacy-settings .foot { margin: 8px 0; }
+#cacheStatus:empty { margin: 0; }
+#cacheStatus[data-state="error"], .privacy-button { color: var(--error); }
+.privacy-button { border-color: var(--control-border); }
+.privacy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+#clearCacheDialog {
+  box-sizing: border-box;
+  width: min(340px, calc(100% - 32px));
+  padding: 16px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+#clearCacheDialog::backdrop { background: rgb(0 0 0 / .45); }
+#clearCacheDialog h2 { margin: 0; font-size: 15px; }
+#clearCacheDialog p { margin: 8px 0 16px; line-height: 1.5; }
+#clearCacheDialog form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
 .theme-switch {
   appearance: none;
   display: grid;

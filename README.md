@@ -96,7 +96,9 @@ Results are estimates; verify your employer's payroll policies.
 
 ## Privacy and permissions
 
-Settings and the latest captured timecard are stored locally using Chrome extension storage. The extension does not send this data to an external service or ask for your Paychex credentials.
+Inputs, overrides, and the latest captured Paychex timecard are stored locally using Chrome extension storage. Override values are restored when re-enabled, and cached records are available even after closing the Paychex tab. The extension does not send this data to an external service or ask for your Paychex credentials.
+
+In **Settings → Privacy**, **Clear cache** deletes saved work inputs and Paychex records while keeping preferences. **Clear data** also resets all settings to their defaults, including switching back to Manual mode. To resume after clearing the cache, open Paychex and click **Refresh from Paychex**.
 
 | Permission | Purpose |
 | --- | --- |
@@ -122,7 +124,7 @@ This is a Manifest V3 extension built with plain JavaScript, HTML, and CSS.
 | `popup.html` | Popup interface. |
 | `popup.js` | Preferences, weekly calculations, and refresh behavior. |
 | `style.css` | Popup styling. |
-| `bridge-paychex.js` | Captures Paychex's own successful timecard responses. |
+| `bridge-paychex.js` | Captures Paychex timecard responses and summarizes cached records. |
 | `relay.js` | Relays captured data to the extension and local storage. |
 
 After editing the source, click **Reload** on the extension's card at `chrome://extensions`. Reload the Paychex tab and repeat the capture steps above to use updated scripts.
@@ -159,15 +161,14 @@ Paychex .NET punch dates encode wall-clock components; the bridge reconstructs t
 components in the browser's local timezone. Use the same timezone as your Paychex
 timecard. Payroll dates remain calendar labels. Captures from the old punch
 conversion are rejected; reload the timecard to replace them after upgrading.
-`relay.js` owns validation of incoming and stored captures; the popup uses normalized dates and
-numeric timestamps without parsing provider-specific date formats. The relay filters the requested period and converts records into calculation inputs: `firstClockIn` (milliseconds or null), `previousPaid` (seconds), `totalUnpaid` (seconds), and `todayRecords`. Daily mode uses only today; weekly mode also totals paid time before today.
+`relay.js` validates incoming captures. `bridge-paychex.js` filters stored records for the selected
+period and converts them into calculation inputs using the normalized dates and timestamps.
+Daily mode uses only today. Weekly mode also totals paid time before today.
 
 Load `relay.js` in the isolated world before loading the
 provider bridge in the main world. The relay accepts same-window, same-origin
 capture messages and stores each provider separately under
-`capturedTimecard:<source>`. The popup requests the latest in-memory capture with
-`{ type: "WORK_TIME_READ", source: "paychex", periodMode: "day", today: "2026-11-10", first: "2026-11-10", last: "2026-11-10", now: Date.now() }`, the relay falls back to that provider's
-validated stored capture. The response contains `schemaVersion`, `source`, `at`, `entries`, and period-specific `inputs`.
+`capturedTimecard:<source>`. The popup reads that cache directly from extension storage.
 The relay retains the guard for invalidated extension contexts.
 
 To add another integration, implement its bridge, register its popup mode and

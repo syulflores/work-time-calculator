@@ -46,6 +46,7 @@ const modes = {
 let data = null;
 let refreshId = 0;
 let integrationQueue = Promise.resolve();
+let capturePaused = false;
 const isManual = () => $("mode").value === "manual";
 const isDaily = () => $("periodMode").value === "day";
 const useWeeklyClockOut = () => $("weeklyPaidEntry").value === "clockOut";
@@ -97,10 +98,10 @@ function updateClockInput() {
     : clockTime(gatheredClockIn());
 }
 
-function refresh(requestAccess = false) {
+function refresh(requestAccess = false, resumeCapture = false) {
   const mode = $("mode").value;
   // Request immediately from the click/change handler to preserve the user gesture.
-  const access = mode === "manual" ? Promise.resolve(true)
+  const access = mode === "manual" || (capturePaused && !resumeCapture) ? Promise.resolve(true)
     : (requestAccess
       ? chrome.permissions.request({ origins: [modes[mode].url] })
       : chrome.permissions.contains({ origins: [modes[mode].url] }))
@@ -127,17 +128,23 @@ function refresh(requestAccess = false) {
     if (requestId !== refreshId) return;
     try {
       if (mode === "paychex") {
+        if (capturePaused && !resumeCapture) {
+          setStatus("Paychex capture is paused. Click Refresh from Paychex to resume.");
+          return;
+        }
+        await loadCachedTimecard();
+        if (requestId !== refreshId) return;
         const tabs = await chrome.tabs.query({ url: modes[mode].url });
         if (requestId !== refreshId) return;
         if (!tabs.length) {
-          setStatus("Sign in to Paychex and open your timecard, then refresh.", true);
+          if (!data) setStatus("Sign in to Paychex and open your timecard, then refresh.", true);
           return;
         }
       }
       const granted = await access;
       if (granted?.error) throw granted.error;
       if (!granted) {
-        if (requestId === refreshId) setStatus("Refresh to allow Paychex access. If Chrome doesn't prompt you, enable Paychex under Site access in the extension settings.", true);
+        if (requestId === refreshId && !data) setStatus("Refresh to allow Paychex access. If Chrome doesn't prompt you, enable Paychex under Site access in the extension settings.", true);
         return;
       }
       if (requestId !== refreshId) return;
@@ -145,6 +152,11 @@ function refresh(requestAccess = false) {
         // Cleanup must not block manual calculations.
         await configureCapture(mode).catch(() => {});
       } else {
+        if (capturePaused) {
+          await chrome.storage.local.remove("capturePaused");
+          capturePaused = false;
+          if (requestId !== refreshId) return;
+        }
         await configureCapture(mode);
       }
       // A stale or inaccessible tab must not block reading another provider tab.
@@ -182,7 +194,7 @@ async function stopIntegrations() {
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id }, world: "ISOLATED",
-        func: () => window.__workTimeRelayV1?.stop(),
+        func: async () => { await window.__workTimeRelayV1?.stop(); },
       });
       await chrome.scripting.executeScript({
         target: { tabId: tab.id }, world: "MAIN",
@@ -255,8 +267,8 @@ function weeklyEstimate(start, target, unpaid, now, dailyTarget, dates, dayPlan)
 }
 
 let weeklyValues = {};
-function weekDates() {
-  const first = new Date();
+function weekDates(date = new Date()) {
+  const first = new Date(date);
   first.setHours(0, 0, 0, 0);
   first.setDate(first.getDate() - ((first.getDay() - Number($("start").value) + 7) % 7));
   return Array.from({ length: 7 }, (_, i) => {
@@ -335,7 +347,8 @@ function renderWeek(today) {
         const mode = $("mode").value;
         weeklyValues[mode] ??= {}; weeklyValues[mode][key] ??= {};
         weeklyValues[mode][key][property] = value;
-        chrome.storage.local.set({ weeklyValues }); calculate();
+        chrome.storage.local.set({ weeklyValues });
+        calculate(property !== field);
       };
       const overrideKey = field + "Override";
       const overridden = state.saved[overrideKey] === true;
@@ -363,9 +376,12 @@ function renderWeek(today) {
         input.setAttribute("aria-label", `${name} (${unitLabel()})`);
         input.value = durationValue(weeklyPaidTarget(date));
         input.title = "Planned paid time. Set 0 for a day off; clear to use the default.";
-        input.addEventListener("change", () => {
-          if (!input.reportValidity()) return;
+        input.addEventListener("input", () => {
+          if (!input.validity.valid) return;
           save(field, input.value === "" ? null : durationSeconds(input.value));
+        });
+        input.addEventListener("change", () => {
+          if (input.reportValidity() && input.value === "") input.value = durationValue(weeklyPaidTarget(date));
         });
         wrap.append(input); cell.append(wrap); continue;
       }
@@ -376,10 +392,14 @@ function renderWeek(today) {
         input.readOnly = !state.manual;
         input.value = !state.manual ? clockInputValue(state.value)
           : field === "totalUnpaid" ? durationValue(Number(state.value) * 60) : state.value;
-        input.addEventListener("change", () => {
-          if (input.readOnly || !input.reportValidity()) return;
+        input.addEventListener("input", () => {
+          if (input.readOnly || !input.validity.valid) return;
           save(field, field === "totalUnpaid" ? durationSeconds(input.value) / 60 : input.value);
-        }); wrap.append(input);
+        });
+        input.addEventListener("change", () => {
+          if (input.reportValidity() && field === "totalUnpaid" && input.value === "") input.value = durationValue(0);
+        });
+        wrap.append(input);
       } else {
         const value = document.createElement("span");
         value.textContent = clock ? clockTime(state.value) : fmt(state.value); wrap.append(value);
@@ -396,7 +416,7 @@ function renderWeek(today) {
   $("weekHelp").textContent = paidHelp + "Blank future clock-ins and unpaid times use today's values." + (isManual() ? "" : " Check a field to override it; enter missing values directly.");
 }
 
-function calculate() {
+function calculate(redrawWeek = true) {
   updateClockInput();
   updateUnpaidInput(false);
   const now = new Date(), nowMs = now.getTime(), today = localDay(now);
@@ -416,7 +436,7 @@ function calculate() {
   const previous = isDaily() ? 0 : weeklyPreviousPaid(weekDates(), today, now);
   const completedToday = isDaily() ? null : weeklyClockOutOverride(now, now);
   const todayTarget = Math.max(0, target - previous - (completedToday?.paid ?? 0));
-  renderWeek(today);
+  if (redrawWeek) renderWeek(today);
   const weekClock = weeklyField(today, "firstClockIn"), weekUnpaid = weeklyField(today, "totalUnpaid");
   const takenUnpaid = gatheredUnpaid();
   const enteredUnpaid = unpaidMinutes() * 60;
@@ -455,6 +475,27 @@ function calculate() {
     (start !== null && !validStart ? "Clock-in must not be in the future. " : "");
 }
 
+async function loadCachedTimecard() {
+  const requestId = refreshId;
+  const key = "capturedTimecard:paychex";
+  const saved = await chrome.storage.local.get(key);
+  if (requestId !== refreshId) return;
+  const capture = saved[key];
+  if (capture?.source !== "paychex" || capture.schemaVersion !== 1 ||
+      capture.normalizationVersion !== 2 || !Number.isSafeInteger(capture.at) || !Array.isArray(capture.entries)) return;
+  const now = new Date();
+  const today = localDay(now);
+  const dates = isDaily() ? [now] : weekDates(now);
+  const result = window.summarizePaychexTimecard(capture, today, localDay(dates[0]), localDay(dates.at(-1)), now.getTime());
+  data = result;
+  $("paychexUpdatedAt").textContent = new Date(result.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  $("paychexUpdate").hidden = false;
+  const count = isDaily() ? result.inputs.todayRecords : result.entries.length;
+  setStatus(count ? `${count} cached timecard ${count === 1 ? "record" : "records"} loaded.`
+    : "The cached timecard has no records for this period.", !count);
+  calculate();
+}
+
 async function refreshPaychex() {
   const requestId = refreshId;
   const btn = $("refresh");
@@ -484,36 +525,10 @@ async function refreshPaychex() {
       world: "MAIN",
     });
     if (requestId !== refreshId) return;
-    const now = new Date();
-    const begin = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    if (!isDaily()) begin.setDate(begin.getDate() - ((begin.getDay() - Number($("start").value) + 7) % 7));
-    const last = new Date(begin);
-    last.setDate(last.getDate() + (isDaily() ? 0 : 6));
-    let r = await chrome.tabs.sendMessage(tab.id, {
-      type: "WORK_TIME_READ",
-      periodMode: $("periodMode").value,
-      today: localDay(now), first: localDay(begin), last: localDay(last), now: now.getTime(),
-      source: "paychex",
-    }).catch((error) => {
-      if (/receiving end does not exist|could not establish connection/i.test(error.message)) {
-        throw Error("Open or reload your Paychex timecard, then refresh.");
-      }
-      throw error;
-    });
-    if (r?.error) throw Error(r.error);
-    if (!Array.isArray(r?.entries) || r.source !== "paychex" || !r.inputs)
-      throw Error(
-        "No timecard data yet. Reload the timecard in Paychex, then refresh.",
-      );
-    if (requestId !== refreshId) return;
-    data = r;
-    $("paychexUpdatedAt").textContent = new Date(r.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    $("paychexUpdate").hidden = false;
-    const count = isDaily() ? r.inputs.todayRecords : r.entries.length;
-    setStatus(r.inputs.todayRecords
-      ? `${count} timecard ${count === 1 ? "record" : "records"} loaded.`
-      : "No records for today. Open today's timecard in Paychex, then refresh.", !r.inputs.todayRecords);
-    calculate();
+    await loadCachedTimecard();
+    if (requestId === refreshId && !data) {
+      setStatus("No timecard data yet. Reload the timecard in Paychex, then refresh.", true);
+    }
   } catch (e) {
     if (requestId === refreshId) setStatus(e.message, true);
   } finally {
@@ -542,14 +557,16 @@ async function refreshPaychex() {
     "manualEnabled",
     "unpaidOverride",
     "paychexUnpaidOverride",
+    "capturePaused",
   ]);
-  function applyTheme(dark, palette) {
+  function applyTheme(dark, palette, cache = true) {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
     $("themePalette").value = palette;
     palette = $("themePalette").value || "blue";
     $("themePalette").value = palette;
     document.documentElement.dataset.palette = palette;
     $("darkMode").checked = dark;
+    if (!cache) return;
     try {
       localStorage.setItem("darkMode", String(dark));
       localStorage.setItem("themePalette", palette);
@@ -557,18 +574,14 @@ async function refreshPaychex() {
       // Saving in chrome.storage still works without the optional paint cache.
     }
   }
-  $("countdownMode").value = saved.countdownMode === "elapsed" ? "elapsed" : "working";
   $("countdownMode").addEventListener("change", () => {
     chrome.storage.local.set({ countdownMode: $("countdownMode").value });
     calculate();
   });
-  $("weeklyPaidEntry").value = saved.weeklyPaidEntry === "clockOut" ? "clockOut" : "duration";
   $("weeklyPaidEntry").addEventListener("change", () => {
     chrome.storage.local.set({ weeklyPaidEntry: $("weeklyPaidEntry").value });
     calculate();
   });
-  weeklyValues = saved.weeklyValues || {};
-  applyTheme(saved.darkMode === true, saved.themePalette);
   for (const id of ["themePalette", "darkMode"]) {
     $(id).addEventListener("change", () => {
       const darkMode = $("darkMode").checked;
@@ -584,13 +597,10 @@ async function refreshPaychex() {
     option.textContent = mode.label;
     $("mode").append(option);
   }
-  $("mode").value = Object.hasOwn(modes, saved.mode) ? saved.mode : "manual";
   $("mode").addEventListener("change", () => {
     chrome.storage.local.set({ mode: $("mode").value });
     refresh(true);
   });
-  periodValues.week.target = saved.target ?? "40";
-  periodValues.day.target = saved.dailyTarget ?? "8";
   const periodToggle = $("periodToggle");
   function updatePeriodToggle() {
     periodToggle.textContent = isDaily() ? "Daily" : "Weekly";
@@ -603,22 +613,40 @@ async function refreshPaychex() {
     if (isManual()) refreshManual();
     else refresh();
   }
-  $("periodMode").value = saved.periodMode === "day" ? "day" : "week";
-  updatePeriodToggle();
   $("periodMode").addEventListener("change", () => changePeriod($("periodMode").value));
   periodToggle.addEventListener("click", () => changePeriod(isDaily() ? "week" : "day"));
-  if (saved.start != null) $("start").value = saved.start;
-  unpaidValues.manual = saved.manualTotalUnpaid ?? "0";
-  unpaidValues.paychex = saved.paychexUnpaidOverride ?? "0";
-  $("unpaidOverride").checked = !!saved.unpaidOverride;
-  $("timeUnit").value = ["hours", "hoursMinutes"].includes(saved.timeUnit ?? saved.breakUnit) ? (saved.timeUnit ?? saved.breakUnit) : "minutes";
-  function updateTimeInputs() {    for (const [period, id, max] of [["week", "weeklyTarget", 168], ["day", "dailyTarget", 24]]) {
+  function updateTimeInputs() {
+    for (const [period, id, max] of [["week", "weeklyTarget", 168], ["day", "dailyTarget", 24]]) {
       configureDurationInput($(id));
       $(id).value = durationValue(Number(periodValues[period].target) * 3600);
       $(id).max = max * 3600 / unitSeconds();
       $(id + "Label").textContent = (period === "week" ? "Weekly" : "Daily") + ` target (${unitLabel()})`;
     }
     updateUnpaidInput();
+  }
+  function restoreWorkInputs(saved) {
+    weeklyValues = saved.weeklyValues || {};
+    unpaidValues.manual = saved.manualTotalUnpaid ?? "0";
+    unpaidValues.paychex = saved.paychexUnpaidOverride ?? "0";
+    $("manualIn").value = saved.manualIn ?? "";
+    $("manualEnabled").checked = !!saved.manualEnabled;
+    $("unpaidOverride").checked = !!saved.unpaidOverride;
+  }
+  function restoreSettings(saved) {
+    capturePaused = saved.capturePaused === true;
+    $("mode").value = Object.hasOwn(modes, saved.mode) ? saved.mode : "manual";
+    $("periodMode").value = saved.periodMode === "day" ? "day" : "week";
+    $("countdownMode").value = saved.countdownMode === "elapsed" ? "elapsed" : "working";
+    $("weeklyPaidEntry").value = saved.weeklyPaidEntry === "clockOut" ? "clockOut" : "duration";
+    $("start").value = saved.start ?? "0";
+    const unit = saved.timeUnit ?? saved.breakUnit;
+    $("timeUnit").value = ["hours", "hoursMinutes"].includes(unit) ? unit : "minutes";
+    periodValues.week.target = saved.target ?? "40";
+    periodValues.day.target = saved.dailyTarget ?? "8";
+    applyTheme(saved.darkMode === true, saved.themePalette, saved.darkMode != null || saved.themePalette != null);
+    restoreWorkInputs(saved);
+    updatePeriodToggle();
+    updateTimeInputs();
   }
   $("timeUnit").addEventListener("change", () => {
     updateTimeInputs();
@@ -633,20 +661,18 @@ async function refreshPaychex() {
       calculate();
     });
   }
-  updateTimeInputs();
-  for (const key of ["start", "break"])
-    $(key).addEventListener("change", () => {
-      if (!$(key).reportValidity()) return;
-      let value = $(key).value;
-      let storageKey = key;
-      if (key === "break") {
-        value = unpaidMinutes();
-        unpaidValues[$("mode").value] = value;
-        storageKey = isManual() ? "manualTotalUnpaid" : "paychexUnpaidOverride";
-      }
-      chrome.storage.local.set({ [storageKey]: value });
-      calculate();
-    });
+  $("start").addEventListener("change", () => {
+    chrome.storage.local.set({ start: $("start").value });
+    calculate();
+  });
+  $("break").addEventListener("input", () => {
+    if (!$("break").validity.valid) return;
+    const value = unpaidMinutes();
+    unpaidValues[$("mode").value] = value;
+    chrome.storage.local.set({ [isManual() ? "manualTotalUnpaid" : "paychexUnpaidOverride"]: value });
+    calculate();
+  });
+  $("break").addEventListener("change", () => $("break").reportValidity());
   function showSettings(show) {
     $("calculatorPage").hidden = show;
     $("settingsPage").hidden = !show;
@@ -735,26 +761,88 @@ async function refreshPaychex() {
     $(isDaily() ? "dailyTarget" : "weeklyTarget").focus();
   });
   $("closeSettings").addEventListener("click", () => showSettings(false));
+  const clearDialog = $("clearCacheDialog"), confirmClear = $("confirmClearCache");
+  const cancelClear = clearDialog.querySelector('[value="cancel"]'), cacheStatus = $("cacheStatus");
+  let resetSettings = false;
+  for (const id of ["clearCache", "clearData"]) {
+    $(id).addEventListener("click", () => {
+      resetSettings = id === "clearData";
+      $("clearCacheTitle").textContent = resetSettings ? "Clear all extension data?" : "Clear saved work data?";
+      $("clearCacheHelp").textContent = resetSettings
+        ? "Permanently delete saved work inputs and Paychex records, reset all settings, and return to Manual mode."
+        : "Delete saved work inputs and Paychex records. Settings are kept and Paychex capture pauses until you refresh.";
+      confirmClear.textContent = $(id).textContent;
+      cacheStatus.textContent = "";
+      clearDialog.showModal();
+    });
+  }
+  clearDialog.addEventListener("cancel", (event) => {
+    if (confirmClear.disabled) event.preventDefault();
+  });
+  confirmClear.addEventListener("click", async () => {
+    confirmClear.disabled = cancelClear.disabled = true;
+    confirmClear.textContent = "Clearing?";
+    try {
+      ++refreshId;
+      await integrationQueue;
+      capturePaused = true;
+      await chrome.storage.local.set({ capturePaused });
+      await configureCapture("manual");
+      await stopIntegrations();
+      if (resetSettings) {
+        await chrome.storage.local.clear();
+      } else {
+        const stored = await chrome.storage.local.get(null);
+        const inputs = ["weeklyValues", "manualIn", "manualEnabled", "manualTotalUnpaid",
+          "unpaidOverride", "paychexUnpaidOverride", "paychexAdditionalUnpaid", "break"];
+        await chrome.storage.local.remove(Object.keys(stored).filter((key) =>
+          inputs.includes(key) || key.startsWith("capturedTimecard:")));
+      }
+      try {
+        if (resetSettings) localStorage.clear();
+        else {
+          localStorage.removeItem("darkMode");
+          localStorage.removeItem("themePalette");
+        }
+      } catch {
+        // The appearance cache is optional.
+      }
+      if (resetSettings) restoreSettings({});
+      else restoreWorkInputs({});
+      $("paychexUpdatedAt").textContent = "";
+      refresh();
+      cacheStatus.textContent = resetSettings ? "All data cleared. Default settings restored." : "Saved work data cleared.";
+      cacheStatus.dataset.state = "ok";
+    } catch {
+      $("refresh").disabled = false;
+      cacheStatus.textContent = "Could not clear data. Try again.";
+      cacheStatus.dataset.state = "error";
+    } finally {
+      clearDialog.close();
+      confirmClear.disabled = cancelClear.disabled = false;
+    }
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("settingsPage").hidden) showSettings(false);
+    if (event.key === "Escape" && !clearDialog.open && !$("settingsPage").hidden) showSettings(false);
   });
   $("unpaidOverride").addEventListener("change", () => {
     chrome.storage.local.set({ unpaidOverride: $("unpaidOverride").checked });
     updateUnpaidInput();
     calculate();
   });
-  if (saved.manualIn) $("manualIn").value = saved.manualIn;
-  $("manualEnabled").checked = !!saved.manualEnabled;
-  for (const key of ["manualIn", "manualEnabled"])
-    $(key).addEventListener("change", () => {
-      chrome.storage.local.set({
-        [key]: key === "manualEnabled" ? $(key).checked : $(key).value,
-      });
-      calculate();
-    });
-  $("refresh").addEventListener("click", () => refresh(true));
+  $("manualIn").addEventListener("input", () => {
+    if ($("manualIn").validity.badInput) return;
+    chrome.storage.local.set({ manualIn: $("manualIn").value });
+    calculate();
+  });
+  $("manualEnabled").addEventListener("change", () => {
+    chrome.storage.local.set({ manualEnabled: $("manualEnabled").checked });
+    calculate();
+  });
+  $("refresh").addEventListener("click", () => refresh(true, true));
+  restoreSettings(saved);
   refresh();
   setInterval(() => {
-    if (!$("weekTable").contains(document.activeElement)) calculate();
+    if (!clearDialog.open && !$("weekTable").contains(document.activeElement)) calculate();
   }, 30000);
 })();

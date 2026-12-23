@@ -140,8 +140,26 @@
         <label for="darkMode">Dark mode<input id="darkMode" class="theme-switch" type="checkbox" role="switch" /></label>
       </fieldset>
       <p class="foot">Time units apply to durations. Settings save automatically.</p>
+      <fieldset class="settings privacy-settings">
+        <legend>Privacy</legend>
+        <p id="cacheHelp" class="foot">Clear cache deletes saved work inputs and Paychex records. Clear data also resets all settings.</p>
+        <div class="privacy-actions">
+          <button id="clearCache" class="privacy-button" type="button" aria-describedby="cacheHelp" aria-haspopup="dialog">Clear cache</button>
+          <button id="clearData" class="privacy-button" type="button" aria-describedby="cacheHelp" aria-haspopup="dialog">Clear data</button>
+        </div>
+        <p id="cacheStatus" class="foot" role="status"></p>
+      </fieldset>
+      <dialog id="clearCacheDialog" aria-labelledby="clearCacheTitle" aria-describedby="clearCacheHelp">
+        <h2 id="clearCacheTitle">Clear saved work data?</h2>
+        <p id="clearCacheHelp">This permanently deletes saved inputs and timecard records. Paychex capture pauses until you click Refresh from Paychex. Your preferences are kept.</p>
+        <form method="dialog">
+          <button value="cancel" autofocus>Cancel</button>
+          <button id="confirmClearCache" class="privacy-button" type="button">Clear cache</button>
+        </form>
+      </dialog>
     </section>
     <div id="overrideTooltip" aria-hidden="true" hidden>Manual override</div>
+    <script src="bridge-paychex.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>
