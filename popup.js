@@ -1,3 +1,11 @@
+// Apply the cached appearance before the stylesheet paints the popup.
+try {
+  document.documentElement.dataset.theme = localStorage.getItem("darkMode") === "true" ? "dark" : "light";
+  document.documentElement.dataset.palette = localStorage.getItem("themePalette") || "blue";
+} catch {
+  // The popup restores the saved preference even if the paint cache is unavailable.
+}
+
 const $ = (id) => document.getElementById(id);
 const localDay = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -555,7 +563,7 @@ async function refreshPaychex() {
   }
 }
 
-(async () => {
+document.addEventListener("DOMContentLoaded", async () => {
   const saved = await chrome.storage.local.get([
     "countdownMode",
     "weeklyPaidEntry",
@@ -885,4 +893,4 @@ async function refreshPaychex() {
   setInterval(() => {
     if (!clearDialog.open && !$("weekTable").contains(document.activeElement)) calculate();
   }, 30000);
-})();
+}, { once: true });

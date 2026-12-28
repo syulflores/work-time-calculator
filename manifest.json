@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Work Time Left",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "Read-only work hours calculator to see what time you need to clock out by.",
   "permissions": [
     "activeTab",
