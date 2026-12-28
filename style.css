@@ -198,9 +198,8 @@ button:disabled { opacity: .6; cursor: wait; }
 .metrics[data-ready="false"] #remaining { color: var(--muted); }
 
 #status {
-  width: fit-content;
-  max-width: min(48ch, 100%);
-  margin: 0 0 0 auto;
+  margin: 0;
+  text-align: right;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -230,7 +229,7 @@ input[readonly]:not([type="checkbox"]) {
 
 input[type="checkbox"] { accent-color: var(--accent); }
 
-.input-row, .settings label {
+.input-row, .settings :is(label, .settings-row) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -280,14 +279,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 
 .input-value { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
 .input-value input { width: 112px; font-weight: 400; }
-#worked { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
-
-.settings-link {
-  color: var(--accent);
-  font-size: 12px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 
 .week-scroll {
   overflow-x: auto;
@@ -364,7 +355,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   font-weight: 650;
 }
 
-.settings label { justify-content: space-between; min-height: 40px; padding-block: 3px; }
+.settings :is(label, .settings-row) { justify-content: space-between; min-height: 40px; padding-block: 3px; }
 .settings :is(input:not([type="checkbox"]), select) { width: 42%; flex: 0 0 42%; }
 
 .privacy-settings { margin-top: 16px; }

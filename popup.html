@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="weekly">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -16,7 +16,7 @@
       </div>
       <div id="modeRow">
         <div class="mode-row">
-          <button id="periodToggle" class="refresh-button" type="button" title="Switch to daily calculation">Weekly</button>
+          <button id="periodToggle" class="refresh-button" type="button" title="Switch to weekly calculation">Daily</button>
           <p id="modeSubtitle">Mode: Manual</p>
           <button id="refresh" class="refresh-button" type="button" aria-describedby="status">Recalculate</button>
         </div>
@@ -34,11 +34,11 @@
         <dd id="remaining">—</dd>
       </div>
       <div id="earlierPaidMetric" hidden>
-        <dt>Earlier paid time</dt>
+        <dt>Paid time before today</dt>
         <dd id="earlierPaid">—</dd>
       </div>
     </dl>
-    <section id="dailyInputs" hidden aria-label="Daily time inputs">
+    <section id="dailyInputs" aria-label="Daily time inputs">
       <div class="input-row">
         <div class="input-heading">
           <label id="clockOverrideLabel" class="override-label" hidden><input id="manualEnabled" type="checkbox" aria-label="Manual clock-in override" /></label>
@@ -57,23 +57,28 @@
         <div class="input-heading">
           <label id="unpaidOverrideLabel" class="override-label" hidden><input id="unpaidOverride" type="checkbox" aria-label="Manual unpaid time override" /></label>
           <div class="field-label">
-            <label for="break" id="breakLabel">Unpaid time (Min)</label>
+            <label for="break" id="breakLabel">Unpaid time (HH:MM)</label>
             <button id="unpaidHelpButton" class="info-button" type="button" aria-label="About unpaid time" aria-expanded="false" aria-controls="unpaidHelp">&#9432;</button>
           </div>
         </div>
         <p id="unpaidHelp" class="field-help" hidden>Total unpaid time today, including taken or planned breaks.<span id="unpaidProviderHelp" hidden> Uses the gathered total when available; otherwise, enter it yourself. Check the checkbox for a manual override to enter your own total, including any planned breaks.</span></p>
         <div class="input-value">
-          <input id="break" type="number" min="0" max="480" step="any" value="0" />
+          <input id="break" type="text" min="0" step="any" value="0:00" />
           <span id="providerUnpaid" hidden>?</span>
         </div>
       </div>
       <div class="input-row">
-        <div class="input-heading"><span>Paid target today</span></div>
-        <button id="editTarget" class="settings-link" type="button">Edit target</button>
-        <span id="worked">480 Min</span>
+        <div class="input-heading">
+          <label class="override-label"><input id="paidTargetOverride" type="checkbox" aria-label="Manual paid target override" /></label>
+          <label for="paidTargetInput" id="paidTargetLabel">Paid target today</label>
+        </div>
+        <div class="input-value">
+          <input id="paidTargetInput" type="number" min="0" max="1440" step="any" hidden />
+          <span id="worked">8:00</span>
+        </div>
       </div>
     </section>
-    <section id="weeklyInputs" aria-label="Weekly time inputs">
+    <section id="weeklyInputs" hidden aria-label="Weekly time inputs">
       <div class="week-scroll" tabindex="0" role="region" aria-label="Weekly time grid">
         <table id="weekTable"><caption id="period"></caption></table>
       </div>
@@ -103,19 +108,27 @@
         <legend>Calculation</legend>
         <label>Mode<select id="mode" aria-label="Calculator mode"><option value="manual" selected>Manual</option></select></label>
         <label>Calculate for
-          <select id="periodMode"><option value="week">Week</option><option value="day">Day</option></select>
+          <select id="periodMode"><option value="week">Week</option><option value="day" selected>Day</option></select>
         </label>
-        <label><span id="weeklyTargetLabel">Weekly target (Hrs)</span>
-          <input id="weeklyTarget" type="number" min="0" max="168" step="any" value="40" />
+        <label><span id="weeklyTargetLabel">Weekly target (HH:MM)</span>
+          <input id="weeklyTarget" type="text" min="0" step="any" value="40:00" />
         </label>
-        <label><span id="dailyTargetLabel">Daily target (Hrs)</span>
-          <input id="dailyTarget" type="number" min="0" max="24" step="any" value="8" />
+        <label><span id="dailyTargetLabel">Daily target (HH:MM)</span>
+          <input id="dailyTarget" type="text" min="0" step="any" value="8:00" />
         </label>
         <label>Weekly paid-time entry
-          <select id="weeklyPaidEntry"><option value="duration">Paid duration</option><option value="clockOut">Clock-out time</option></select>
+          <select id="weeklyPaidEntry"><option value="clockOut" selected>Clock-out time</option><option value="duration">Paid duration</option></select>
         </label>
         <label id="weekStartSetting">Week starts
-          <select id="start"><option value="0">Sunday</option><option value="1">Monday</option><option value="6">Saturday</option></select>
+          <select id="start">
+            <option value="0">Sunday</option>
+            <option value="1">Monday</option>
+            <option value="2">Tuesday</option>
+            <option value="3">Wednesday</option>
+            <option value="4">Thursday</option>
+            <option value="5">Friday</option>
+            <option value="6">Saturday</option>
+          </select>
         </label>
       </fieldset>
       <fieldset class="settings">
@@ -132,12 +145,15 @@
           </select>
         </label>
         <label>Time units
-          <select id="timeUnit"><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="hoursMinutes">Hours:Minutes</option></select>
+          <select id="timeUnit"><option value="hoursMinutes" selected>Hours:Minutes</option><option value="hours">Hours</option><option value="minutes">Minutes</option></select>
         </label>
         <label>Countdown
           <select id="countdownMode"><option value="working">Working hours</option><option value="elapsed">Elapsed time</option></select>
         </label>
-        <label for="darkMode">Dark mode<input id="darkMode" class="theme-switch" type="checkbox" role="switch" /></label>
+        <div class="settings-row">
+          <span id="darkModeLabel">Dark mode</span>
+          <input id="darkMode" class="theme-switch" type="checkbox" role="switch" aria-labelledby="darkModeLabel" />
+        </div>
       </fieldset>
       <p class="foot">Time units apply to durations. Settings save automatically.</p>
       <fieldset class="settings privacy-settings">

@@ -32,6 +32,9 @@ No build step or additional dependencies are required. Microsoft Edge can also l
 3. Enter total unpaid minutes for today, including lunch already taken and any planned unpaid breaks.
 4. Review the projected clock-out and time until that projection (including unpaid time).
 
+In Day mode, check the box beside **Paid target today** to edit the target inline.
+Uncheck it to use the daily target from Settings.
+
 For example: 8:00 AM + 8 paid hours + 30 unpaid minutes = 4:30 PM.
 Daily mode needs no recorded-hours input. For Week, the calculator shows seven dated columns starting on your configured week start,
 with Clock-in and Unpaid rows. Enter today's values in today's column. You can also enter
@@ -76,9 +79,11 @@ non-work and exact duplicate rows. Manual weekly mode totals the paid targets fo
 Remaining weekly paid time is the weekly target minus earlier paid hours, with a minimum of zero.
 Manual daily mode does not use stored recorded hours. Daily and weekly targets remain separate.
 
-Open the gear icon to replace the calculator view with Settings. Settings appear in this order:
-Mode, Calculate for, Weekly target, Daily target, and Time units, followed by Week starts.
-Week starts is always visible. Use the back arrow beside the Settings title (or Escape) to return. Changes save automatically.
+Open the gear icon to replace the calculator view with Settings. The defaults appear in this order:
+Manual mode, Day, a 40-hour weekly target, an 8-hour daily target, Clock-out time for weekly entries,
+Sunday as the week start, Slate Blue, Hours:Minutes, Working hours, and Dark mode off.
+Week starts accepts any day from Sunday through Saturday.
+Use the back arrow beside the Settings title (or Escape) to return. Changes save automatically.
 
 Time units apply to targets, unpaid time, and duration results.
 Choose decimal Hours (for example, 0.5 or 0.87) Minutes, or Hours:Minutes (for example, 8:30 for eight hours and thirty minutes). Hours:Minutes applies to duration inputs and results, rounded to the nearest minute. Clock-in and clock-out remain clock times.

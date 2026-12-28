@@ -2,6 +2,10 @@
 
 All notable changes are documented here automatically by git-semver-hooks.
 
+## 0.11.1
+
+- fix: made some ui and wording changes
+
 ## 0.11.0
 
 - feat: added caching to the extension and added a clear cache and clear data button
