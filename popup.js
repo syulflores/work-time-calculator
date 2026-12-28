@@ -251,9 +251,9 @@ function clockOnDate(date, value) {
 }
 
 // Break timing is unavailable: subtract the entered total from elapsed shift time.
+const elapsedPaid = (start, unpaid, now) => Math.max(0, (now - start) / 1000 - unpaid);
 function remainingPaid(start, paid, unpaid, now) {
-  const worked = Math.max(0, (now - start) / 1000 - unpaid);
-  return Math.max(0, paid - worked);
+  return Math.max(0, paid - elapsedPaid(start, unpaid, now));
 }
 const countdownSeconds = (estimate) => $("countdownMode").value === "elapsed" ? estimate.remaining : estimate.workingRemaining;
 
@@ -490,9 +490,17 @@ function calculate(redrawWeek = true) {
   $("remainingLabel").textContent = $("countdownMode").value === "elapsed"
     ? "Time until clock-out" : "Working time left";
   $("remaining").textContent = estimate ? fmt(countdownSeconds(estimate)) : "—";
+  $("paidTodayMetric").hidden = !isDaily();
+  if (isDaily()) {
+    const capturedToday = inputs?.days?.[today];
+    const paidToday = !useClockInput() && !useUnpaidInput() && Number.isFinite(capturedToday?.lastClockOut)
+      ? capturedToday.paidSeconds : validStart ? elapsedPaid(start, totalUnpaid, nowMs) : null;
+    $("paidToday").textContent = paidToday === null ? "—" : fmt(paidToday);
+  }
   $("earlierPaidMetric").hidden = isDaily();
   $("earlierPaid").textContent = fmt(previous);
-  $("out").textContent = estimate ? dateTime(estimate.out) : validStart && !isDaily() ? "Target exceeds this week's planned hours" : "Enter today's clock-in";
+  const formatOut = isDaily() && estimate && localDay(new Date(estimate.out)) === today ? clockTime : dateTime;
+  $("out").textContent = estimate ? formatOut(estimate.out) : validStart && !isDaily() ? "Target exceeds this week's planned hours" : "Enter today's clock-in";
   $("out").closest(".metrics").dataset.ready = String(Boolean(estimate));
   $("period").textContent = isDaily() ? "" :
     new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" }).formatRange(begin, lastDay);

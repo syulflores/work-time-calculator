@@ -172,7 +172,7 @@ button:disabled { opacity: .6; cursor: wait; }
 
 .metrics {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0 0 12px;
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent);
@@ -183,6 +183,9 @@ button:disabled { opacity: .6; cursor: wait; }
 .weekly .metrics { grid-template-columns: minmax(0, 7fr) repeat(2, minmax(0, 5fr)); }
 .metrics > div { padding: 10px 12px; }
 .metrics > div + div { border-left: 1px solid var(--line); }
+html:not(.weekly) .metrics > div:first-child { grid-column: 1 / -1; }
+html:not(.weekly) .metrics > div + div { border-top: 1px solid var(--line); }
+#paidTodayMetric { border-left: 0; }
 .metrics dt { color: var(--muted); font-size: 12px; font-weight: 550; }
 .metrics dd {
   margin: 2px 0 0;
@@ -195,7 +198,7 @@ button:disabled { opacity: .6; cursor: wait; }
 
 .metrics #out { color: var(--accent); }
 .metrics[data-ready="false"] #out { color: var(--muted); font-size: 14px; margin-top: 6px; }
-.metrics[data-ready="false"] #remaining { color: var(--muted); }
+.metrics[data-ready="false"] :is(#paidToday, #remaining) { color: var(--muted); }
 
 #status {
   margin: 0;
@@ -414,7 +417,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .weekly .metrics > div + div { border-left: 0; border-top: 1px solid var(--line); }
 }
 
-@media (max-width: 320px) {
+@media (max-width: 300px) {
   .metrics { grid-template-columns: 1fr; }
   .metrics > div + div { border-left: 0; border-top: 1px solid var(--line); }
 }

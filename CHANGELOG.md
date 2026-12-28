@@ -2,6 +2,10 @@
 
 All notable changes are documented here automatically by git-semver-hooks.
 
+## 0.11.3
+
+- fix: added paid time today to daily ui
+
 ## 0.11.2
 
 - fix: moved theme caching to main js file
