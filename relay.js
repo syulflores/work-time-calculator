@@ -1,12 +1,14 @@
 (() => {
   if (window.__workTimeRelayV1) return;
-  const source = window.__workTimeSource || "paychex";
-  if (!source) return;
   if (!globalThis.chrome?.runtime?.id || !globalThis.chrome?.storage?.local) return;
   let active = true;
   let paused;
-  const ready = chrome.storage.local.get("capturePaused").then((saved) => {
+  let mode, provider;
+  const ready = chrome.storage.local.get(["mode", "capturePaused", "captureProvider"]).then((saved) => {
     paused ??= saved.capturePaused === true;
+    mode ??= saved.mode;
+    provider = saved.captureProvider;
+    if (active && (provider?.origin !== location.origin || provider.source !== mode)) stop();
   }).catch(() => { paused ??= true; });
   const writes = new Set();
   function stop() {
@@ -24,7 +26,10 @@
   function onModeChange(changes, area) {
     if (area !== "local") return;
     if (changes.capturePaused) paused = changes.capturePaused.newValue === true;
-    if (changes.mode && changes.mode.newValue !== source) stop();
+    if (changes.mode) {
+      mode = changes.mode.newValue ?? "";
+      if (provider && mode !== provider.source) stop();
+    }
   }
   window.__workTimeRelayV1 = { stop };
   const CHANNEL = "work-time-capture-v1";
@@ -32,8 +37,7 @@
     const timestamp = (v) => v === null || (Number.isSafeInteger(v) && Math.abs(v) <= 8640000000000000);
     const seconds = (v) => Number.isFinite(v) && v >= 0;
     return value?.schemaVersion === 1 &&
-      (value.source !== "paychex" || value.normalizationVersion === 2) &&
-      /^[a-z][a-z0-9-]*$/.test(value.source || "") &&
+      value.normalizationVersion === provider.normalizationVersion &&
       Number.isSafeInteger(value.at) && value.at > 0 &&
       Array.isArray(value.entries) && value.entries.every((row) =>
         row && /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
@@ -45,16 +49,15 @@
 
   async function onCapture(ev) {
     if (
-      !active || ev.data?.source !== source ||
+      !active ||
       ev.source !== window ||
       ev.origin !== location.origin ||
       ev.data?.channel !== CHANNEL ||
-      ev.data?.type !== "capture" ||
-      !isTimecardCapture(ev.data)
+      ev.data?.type !== "capture"
     )
       return;
     await ready;
-    if (!active || paused) return;
+    if (!active || paused || !provider || ev.data.source !== provider.source || !isTimecardCapture(ev.data)) return;
     const capture = { schemaVersion: 1, normalizationVersion: ev.data.normalizationVersion,
       source: ev.data.source, entries: ev.data.entries, at: ev.data.at };
     try {

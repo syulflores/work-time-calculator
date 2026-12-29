@@ -143,7 +143,7 @@
         records: daily.length };
     }
     const days = Object.fromEntries([...new Set(rows.map((row) => row.date))].map((date) => [date, summarize(date)]));
-    const daily = summarize(today);
+    const daily = days[today] ?? summarize(today);
     return { ...capture, entries: rows, inputs: {
       today, first, last,
       days,

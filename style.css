@@ -307,7 +307,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
   padding: 6px 8px;
   border-bottom: 1px solid var(--line);
   text-align: left;
-  font-size: 12px;
   font-weight: 600;
 }
 
@@ -373,7 +372,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .privacy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 #clearCacheDialog {
-  box-sizing: border-box;
   width: min(340px, calc(100% - 32px));
   padding: 16px;
   border: 1px solid var(--control-border);

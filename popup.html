@@ -88,9 +88,9 @@
       </div>
     </section>
     <p id="detail"></p>
-    <p class="foot" id="paychexUpdate" hidden>
-      Last Updated: <span id="paychexUpdatedAt"></span><br />
-      Open or reload your Paychex timecard to update.
+    <p class="foot" id="providerUpdate" hidden>
+      Last Updated: <span id="providerUpdatedAt"></span><br />
+      <span id="providerUpdateHelp"></span>
     </p>
     <footer>
       <details class="disclosure" id="weeklyHelpDisclosure" hidden>
@@ -100,11 +100,11 @@
       <details class="disclosure" id="calculatorNotice">
         <summary>Privacy and payroll notice</summary>
         <p>The estimate is not an official payroll total. This extension does not clock you in or out.</p>
-        <p id="manualNotice">
+        <p data-mode-notice="manual">
           The extension saves the values you enter in the calculator on this device.
           To erase those saved inputs, go to Settings and select Clear cache.
         </p>
-        <p id="paychexNotice" hidden>
+        <p data-mode-notice="paychex" hidden>
           Sign in on the Paychex website and keep your timecard open. The extension never accesses, uses, or stores your password.
           Paychex access is read-only. The extension saves the latest timecard data on this device.
         </p>
@@ -114,7 +114,7 @@
     <section id="settingsPage" hidden aria-label="Calculator settings">
       <fieldset class="settings">
         <legend>Calculation</legend>
-        <label>Mode<select id="mode" aria-label="Calculator mode"><option value="manual" selected>Manual</option></select></label>
+        <label>Mode<select id="mode" aria-label="Calculator mode"></select></label>
         <label>Calculate for
           <select id="periodMode"><option value="week">Week</option><option value="day" selected>Day</option></select>
         </label>

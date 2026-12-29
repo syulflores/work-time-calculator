@@ -52,26 +52,39 @@ const clockInputValue = (ms) => {
   const date = new Date(ms);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 };
-// Register future modes with their own refresh handler here.
-const modes = {
-  manual: { label: "Manual", refresh: refreshManual },
-  paychex: { label: "Paychex", refresh: refreshPaychex, url: "https://paychex.centralservers.com/*", bridge: "bridge-paychex.js" },
+const calculatorModes = {
+  manual: { label: "Manual", unpaidKey: "manualTotalUnpaid" },
+  paychex: {
+    label: "Paychex",
+    unpaidKey: "paychexUnpaidOverride",
+    provider: {
+      origin: "https://paychex.centralservers.com",
+      bridge: "bridge-paychex.js",
+      normalizationVersion: 2,
+      summarize: (...args) => window.summarizePaychexTimecard(...args),
+    },
+  },
 };
+const defaultMode = "manual";
+let mode = defaultMode;
+const currentMode = () => calculatorModes[mode];
+const hasProvider = () => Boolean(currentMode().provider);
+const providerUrl = (provider) => provider.origin + "/*";
+const unpaidKeys = Object.values(calculatorModes).map(({ unpaidKey }) => unpaidKey);
 let data = null;
 let refreshId = 0;
 let integrationQueue = Promise.resolve();
 let capturePaused = false;
-const isManual = () => $("mode").value === "manual";
 const isDaily = () => $("periodMode").value === "day";
 const useWeeklyClockOut = () => $("weeklyPaidEntry").value === "clockOut";
 function setStatus(message, error = false) {
   $("status").textContent = message;
   $("status").dataset.state = error ? "error" : "ok";
 }
-const unpaidValues = { manual: "0", paychex: "0" };
-const gatheredClockIn = () => !isManual() && Number.isFinite(data?.inputs?.firstClockIn) &&
+let unpaidValues = {};
+const gatheredClockIn = () => Number.isFinite(data?.inputs?.firstClockIn) &&
   Math.abs(data.inputs.firstClockIn) <= 8640000000000000 ? data.inputs.firstClockIn : null;
-const gatheredUnpaid = () => !isManual() && data?.inputs?.todayRecords > 0 &&
+const gatheredUnpaid = () => data?.inputs?.todayRecords > 0 &&
   Number.isFinite(data.inputs.totalUnpaid) && data.inputs.totalUnpaid >= 0 ? data.inputs.totalUnpaid : null;
 const useClockInput = () => $("manualEnabled").checked || gatheredClockIn() === null;
 const useUnpaidInput = () => $("unpaidOverride").checked || gatheredUnpaid() === null;
@@ -81,22 +94,20 @@ function updateUnpaidInput(restoreValue = true) {
   const hours = $("timeUnit").value === "hours";
   configureDurationInput($("break"));
   $("breakLabel").textContent = `Unpaid time (${unitLabel()})`;
-  $("unpaidOverrideLabel").hidden = isManual();
-  $("break").hidden = !useUnpaidInput();
-  $("break").disabled = false;
-  $("providerUnpaid").hidden = useUnpaidInput();
-  $("providerUnpaid").textContent = gatheredUnpaid() === null ? "?" : fmt(gatheredUnpaid());
+  const entered = useUnpaidInput();
+  const gathered = gatheredUnpaid();
+  $("unpaidOverrideLabel").hidden = !hasProvider();
+  $("break").hidden = !entered;
+  $("providerUnpaid").hidden = entered;
+  $("providerUnpaid").textContent = gathered === null ? "?" : fmt(gathered);
   $("break").max = hours ? "8" : "480";
   if (restoreValue) {
-    $("break").value = durationValue(Number(unpaidValues[$("mode").value]) * 60);
+    $("break").value = durationValue(Number(unpaidValues[currentMode().unpaidKey]) * 60);
   }
 }
-const periodValues = {
-  week: { target: "40" },
-  day: { target: "8" },
-};
+const periodTargets = { week: "40", day: "8" };
 let dailyTargetOverride = {};
-const defaultDailyTarget = () => Math.max(0, Number(periodValues.day.target) || 0) * 3600;
+const defaultDailyTarget = () => Math.max(0, Number(periodTargets.day) || 0) * 3600;
 const dailyTargetSeconds = () => dailyTargetOverride.enabled
   ? dailyTargetOverride.seconds ?? defaultDailyTarget() : defaultDailyTarget();
 
@@ -113,114 +124,142 @@ function updateDailyTargetInput() {
   input.value = durationValue(dailyTargetSeconds());
 }
 
-function refreshManual() {
-  data = { entries: [] };
-  setStatus("");
-  calculate();
-}
-
 function updateClockInput() {
   const manual = useClockInput();
-  $("clockOverrideLabel").hidden = isManual();
+  const gathered = gatheredClockIn();
+  $("clockOverrideLabel").hidden = !hasProvider();
   $("manualIn").hidden = !manual;
   $("manualIn").required = manual;
   $("providerClockIn").hidden = manual;
-  $("providerClockIn").textContent = gatheredClockIn() === null ? "?"
-    : clockTime(gatheredClockIn());
+  $("providerClockIn").textContent = gathered === null ? "?" : clockTime(gathered);
 }
 
-function refresh(requestAccess = false, resumeCapture = false) {
-  const mode = $("mode").value;
+function refresh(requestAccess = false, resumeCapture = false, modeSaved) {
+  const source = mode;
+  const { label, provider } = currentMode();
+  const url = provider && providerUrl(provider);
+  const paused = capturePaused && !resumeCapture;
   // Request immediately from the click/change handler to preserve the user gesture.
-  const access = mode === "manual" || (capturePaused && !resumeCapture) ? Promise.resolve(true)
-    : (requestAccess
-      ? chrome.permissions.request({ origins: [modes[mode].url] })
-      : chrome.permissions.contains({ origins: [modes[mode].url] }))
-      .catch((error) => ({ error }));
-  refreshId++;
-  $("modeSubtitle").textContent = `Mode: ${modes[$("mode").value].label}`;
-  $("clockProviderHelp").hidden = isManual();
-  $("unpaidProviderHelp").hidden = isManual();
-  setStatus(isManual() ? "" : "Reading Paychex timecard…");
+  const access = provider && !paused
+    ? (requestAccess ? chrome.permissions.request({ origins: [url] }) : chrome.permissions.contains({ origins: [url] }))
+      .catch((error) => ({ error }))
+    : true;
+  const requestId = ++refreshId;
+  const isCurrent = () => requestId === refreshId;
+  $("modeSubtitle").textContent = `Mode: ${label}`;
+  for (const id of ["clockProviderHelp", "unpaidProviderHelp"]) $(id).hidden = !provider;
+  for (const notice of document.querySelectorAll("[data-mode-notice]")) {
+    notice.hidden = notice.dataset.modeNotice !== source;
+  }
+  setStatus(provider ? `Reading ${label} timecard…` : "");
   data = null;
   $("refresh").disabled = false;
+  $("refresh").textContent = provider ? `Refresh from ${label}` : "Recalculate";
+  $("providerUpdate").hidden = true;
   updateUnpaidInput();
-  updateClockInput();
-  $("providerClockIn").textContent = "?";
-  $("refresh").textContent = isManual() ? "Recalculate" : "Refresh from Paychex";
-  $("manualNotice").hidden = !isManual();
-  $("paychexNotice").hidden = isManual();
-  for (const id of ["worked", "remaining", "out"]) $(id).textContent = "?";
-  $("period").textContent = "";
-  $("detail").textContent = "";
-  $("paychexUpdate").hidden = true;
   calculate();
-  const requestId = refreshId;
+
   integrationQueue = integrationQueue.catch(() => {}).then(async () => {
-    if (requestId !== refreshId) return;
+    if (!isCurrent()) return;
     try {
-      if (mode === "paychex") {
-        if (capturePaused && !resumeCapture) {
-          setStatus("Paychex capture is paused. Click Refresh from Paychex to resume.");
-          return;
-        }
-        await loadCachedTimecard();
-        if (requestId !== refreshId) return;
-        const tabs = await chrome.tabs.query({ url: modes[mode].url });
-        if (requestId !== refreshId) return;
-        if (!tabs.length) {
-          if (!data) setStatus("Sign in to Paychex and open your timecard, then refresh.", true);
-          return;
-        }
+      if (modeSaved) {
+        const saved = await modeSaved;
+        if (saved?.error) throw saved.error;
+        if (!isCurrent()) return;
       }
-      const granted = await access;
-      if (granted?.error) throw granted.error;
-      if (!granted) {
-        if (requestId === refreshId && !data) setStatus("Refresh to allow Paychex access. If Chrome doesn't prompt you, enable Paychex under Site access in the extension settings.", true);
+      if (!provider) {
+        // Cleanup must not block local calculations.
+        await configureCapture().catch(() => {});
+        await stopIntegrations().catch(() => {});
         return;
       }
-      if (requestId !== refreshId) return;
-      if (mode === "manual") {
-        // Cleanup must not block manual calculations.
-        await configureCapture(mode).catch(() => {});
-      } else {
-        if (capturePaused) {
-          await chrome.storage.local.remove("capturePaused");
-          capturePaused = false;
-          if (requestId !== refreshId) return;
-        }
-        await configureCapture(mode);
+      if (modeSaved) {
+        // Remove the previous provider's registered scripts even if the new provider has no open tab.
+        await configureCapture(source, false);
+        if (!isCurrent()) return;
       }
+      if (paused) {
+        setStatus(`${label} capture is paused. Click Refresh from ${label} to resume.`);
+        return;
+      }
+      await loadCachedTimecard(source, provider, label, isCurrent);
+      if (!isCurrent()) return;
+      const tabs = await chrome.tabs.query({ url });
+      if (!isCurrent()) return;
+      const tab = tabs.find((tab) => tab.active) || tabs[0];
+      if (!tab) {
+        if (!data) setStatus(`Sign in to ${label} and open your timecard, then refresh.`, true);
+        return;
+      }
+      const granted = await access;
+      if (!isCurrent()) return;
+      if (granted?.error) throw granted.error;
+      if (!granted) {
+        if (!data) setStatus(`Refresh to allow ${label} access. If Chrome doesn't prompt you, enable ${label} under Site access in the extension settings.`, true);
+        return;
+      }
+      if (capturePaused) {
+        await chrome.storage.local.remove("capturePaused");
+        capturePaused = false;
+        if (!isCurrent()) return;
+      }
+      await configureCapture(source);
+      if (!isCurrent()) return;
       // A stale or inaccessible tab must not block reading another provider tab.
       await stopIntegrations().catch(() => {});
-      if (requestId !== refreshId) return;
-      await modes[mode].refresh();
+      if (!isCurrent()) return;
+      $("refresh").disabled = true;
+      for (const { js, world } of captureScripts(source)) {
+        if (!isCurrent()) return;
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: js, world });
+      }
+      if (!isCurrent()) return;
+      await loadCachedTimecard(source, provider, label, isCurrent);
+      if (isCurrent() && !data) setStatus(`No timecard data. Reload the timecard in ${label}, then refresh.`, true);
     } catch (error) {
-      if (requestId === refreshId) setStatus(error.message, true);
+      if (isCurrent()) setStatus(error.message, true);
+    } finally {
+      if (isCurrent()) $("refresh").disabled = false;
     }
   });
   return integrationQueue;
 }
+
+function captureScripts(source) {
+  const provider = calculatorModes[source]?.provider;
+  if (!provider) return [];
+  return [
+    { id: `work-time-${source}-relay`, js: ["relay.js"], world: "ISOLATED" },
+    { id: `work-time-${source}-bridge`, js: [provider.bridge], world: "MAIN" },
+  ];
+}
+
 // Capture at document_start so a full page reload does not lose the timecard response.
-async function configureCapture(mode) {
-  const ids = ["work-time-paychex-relay", "work-time-paychex-bridge"];
+async function configureCapture(source, register = true) {
+  const provider = calculatorModes[source]?.provider;
+  const scripts = captureScripts(source).map((script) => ({
+    ...script, matches: [providerUrl(provider)], runAt: "document_start", persistAcrossSessions: true,
+  }));
+  const ids = Object.keys(calculatorModes).flatMap((mode) => captureScripts(mode).map(({ id }) => id));
   const installed = await chrome.scripting.getRegisteredContentScripts({ ids });
-  if (mode !== "paychex") {
-    if (installed.length) await chrome.scripting.unregisterContentScripts({ ids: installed.map((script) => script.id) });
+  const matches = (a, b) => a.id === b.id && a.js?.join() === b.js.join() && a.matches?.join() === b.matches.join();
+  const obsolete = installed.filter((current) => !scripts.some((script) => matches(current, script)));
+  if (obsolete.length) await chrome.scripting.unregisterContentScripts({ ids: obsolete.map(({ id }) => id) });
+  if (!register) return;
+  if (!provider) {
+    await chrome.storage.local.remove("captureProvider");
     return;
   }
-  const scripts = [
-    { id: ids[0], js: ["relay.js"], world: "ISOLATED" },
-    { id: ids[1], js: ["bridge-paychex.js"], world: "MAIN" },
-  ].filter((script) => !installed.some((current) => current.id === script.id));
-  if (scripts.length) await chrome.scripting.registerContentScripts(scripts.map((script) => ({
-    ...script, matches: [modes.paychex.url], runAt: "document_start", persistAcrossSessions: true,
-  })));
+  // The relay needs this binding on page reloads even when the popup is closed.
+  const { origin, normalizationVersion } = provider;
+  await chrome.storage.local.set({ captureProvider: { source, origin, normalizationVersion } });
+  const missing = scripts.filter((script) => !installed.some((current) => matches(current, script)));
+  if (missing.length) await chrome.scripting.registerContentScripts(missing);
 }
 
 // Stop installed integrations across all registered provider tabs before starting one.
 async function stopIntegrations() {
-  const urls = Object.values(modes).map((mode) => mode.url).filter(Boolean);
+  const urls = Object.values(calculatorModes).flatMap(({ provider }) => provider ? [providerUrl(provider)] : []);
   const tabs = urls.length ? await chrome.tabs.query({ url: urls }) : [];
   await Promise.all(tabs.map(async (tab) => {
     try {
@@ -258,27 +297,24 @@ function remainingPaid(start, paid, unpaid, now) {
 }
 const countdownSeconds = (estimate) => $("countdownMode").value === "elapsed" ? estimate.remaining : estimate.workingRemaining;
 
-// Both modes supply inputs to the same clock-out equation.
 function shiftEstimate(start, target, unpaid, now) {
   const out = start + (target + unpaid) * 1000;
   return { out, remaining: Math.max(0, (out - now) / 1000), workingRemaining: remainingPaid(start, target, unpaid, now) };
 }
 
 // Allocate remaining paid time to scheduled days rather than one continuous shift.
-function weeklyEstimate(start, target, unpaid, now, dailyTarget, dates, dayPlan) {
+function weeklyEstimate(start, target, unpaid, now, dates, dayPlan) {
   let left = target;
   const today = localDay(new Date(start));
-  let lastOut = null;
   let workingRemaining = 0;
   for (const date of dates) {
     const key = localDay(date);
     if (key < today) continue;
     const plan = dayPlan(key);
-    const explicitStart = plan.clock !== null;
     const clock = key === today ? new Date(start) : new Date(date);
     if (key !== today) {
       const fallback = new Date(start);
-      const minutes = explicitStart ? plan.clock : fallback.getHours() * 60 + fallback.getMinutes();
+      const minutes = plan.clock ?? fallback.getHours() * 60 + fallback.getMinutes();
       clock.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
     }
     const dayUnpaid = key === today ? unpaid : plan.unpaid ?? unpaid;
@@ -286,14 +322,15 @@ function weeklyEstimate(start, target, unpaid, now, dailyTarget, dates, dayPlan)
     const hasPlannedOut = plannedOut !== null && plannedOut >= clock.getTime();
     const dayTarget = hasPlannedOut
       ? Math.max(0, (plannedOut - clock.getTime()) / 1000 - dayUnpaid)
-      : plan.paidTarget ?? dailyTarget;
+      : plan.paidTarget;
     if (dayTarget <= 0) continue;
-    if (key !== today && !explicitStart && !hasPlannedOut && plan.paidTarget == null && (date.getDay() === 0 || date.getDay() === 6)) continue;
     const paid = Math.min(left, dayTarget);
     workingRemaining += remainingPaid(clock.getTime(), paid, dayUnpaid, now);
-    lastOut = clock.getTime() + (paid + dayUnpaid) * 1000;
     left -= paid;
-    if (left <= 0) return { out: lastOut, remaining: Math.max(0, (lastOut - now) / 1000), workingRemaining };
+    if (left <= 0) {
+      const out = clock.getTime() + (paid + dayUnpaid) * 1000;
+      return { out, remaining: Math.max(0, (out - now) / 1000), workingRemaining };
+    }
   }
   return null;
 }
@@ -308,9 +345,9 @@ function weekDates(date = new Date()) {
   });
 }
 function weeklyField(date, field) {
-  const saved = weeklyValues[$("mode").value]?.[date] || {};
-  const gathered = isManual() ? null : data?.inputs?.days?.[date]?.[field];
-  const manual = isManual() || saved[field + "Override"] === true || !Number.isFinite(gathered);
+  const saved = weeklyValues[mode]?.[date] || {};
+  const gathered = data?.inputs?.days?.[date]?.[field];
+  const manual = saved[field + "Override"] === true || !Number.isFinite(gathered);
   return { saved, manual, value: manual ? saved[field] ?? (field === "totalUnpaid" ? 0 : "") : gathered };
 }
 function weeklyClockOutOverride(date, now) {
@@ -329,25 +366,26 @@ function weeklyClockOutOverride(date, now) {
 }
 function weeklyPaidTarget(date) {
   const key = localDay(date);
-  const values = weeklyValues[$("mode").value]?.[key] || {};
-  const recorded = !isManual() && key < localDay(new Date()) && data?.inputs
+  const values = weeklyValues[mode]?.[key] || {};
+  const recorded = key < localDay(new Date()) && data?.inputs
     ? data.inputs.days?.[key]?.paidSeconds ?? 0 : null;
   if (recorded !== null && (useWeeklyClockOut() || values.paidTargetOverride !== true)) return recorded;
   const saved = values.paidTarget;
   if (Number.isFinite(saved) && saved >= 0) return saved;
   if (recorded !== null) return recorded;
-  return date.getDay() === 0 || date.getDay() === 6 ? 0 : Math.max(0, Number(periodValues.day.target) || 0) * 3600;
+  return date.getDay() === 0 || date.getDay() === 6 ? 0 : defaultDailyTarget();
 }
 function weeklyPreviousPaid(dates, today, now) {
   return dates.filter((date) => localDay(date) < today)
     .reduce((total, date) => total + (weeklyClockOutOverride(date, now)?.paid ?? weeklyPaidTarget(date)), 0);
 }
 function renderWeek(today, dates) {
-  $("dailyInputs").hidden = !isDaily();
-  $("weeklyInputs").hidden = isDaily();
-  $("weeklyHelpDisclosure").hidden = isDaily();
-  document.documentElement.classList.toggle("weekly", !isDaily());
-  if (isDaily()) return;
+  const daily = isDaily();
+  $("dailyInputs").hidden = !daily;
+  $("weeklyInputs").hidden = $("weeklyHelpDisclosure").hidden = daily;
+  document.documentElement.classList.toggle("weekly", !daily);
+  if (daily) return;
+  const provider = currentMode().provider;
   const table = $("weekTable");
   table.tHead?.remove();
   table.tBodies[0]?.remove();
@@ -365,7 +403,7 @@ function renderWeek(today, dates) {
     header.append(th);
   }
   const body = table.createTBody();
-  const paidRow = useWeeklyClockOut() ? ["lastClockOut", "Clock-out"] : ["paidTarget", isManual() ? "Paid target" : "Paid time / target"];
+  const paidRow = useWeeklyClockOut() ? ["lastClockOut", "Clock-out"] : ["paidTarget", provider ? "Paid time / target" : "Paid target"];
   for (const [field, label] of [["firstClockIn", "Clock-in"], ["totalUnpaid", "Unpaid"], paidRow]) {
     const row = body.insertRow(), heading = document.createElement("th"); heading.scope = "row";
     const clock = field === "firstClockIn" || field === "lastClockOut";
@@ -376,7 +414,6 @@ function renderWeek(today, dates) {
       const wrap = document.createElement("div"); wrap.className = "week-value";
       const name = `${date.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })} ${label}`;
       const save = (property, value) => {
-        const mode = $("mode").value;
         weeklyValues[mode] ??= {}; weeklyValues[mode][key] ??= {};
         weeklyValues[mode][key][property] = value;
         chrome.storage.local.set({ weeklyValues });
@@ -384,7 +421,7 @@ function renderWeek(today, dates) {
       };
       const overrideKey = field + "Override";
       const overridden = state.saved[overrideKey] === true;
-      if (!isManual()) {
+      if (provider) {
         const control = document.createElement("label"); control.className = "override-label";
         const check = document.createElement("input"); check.type = "checkbox";
         check.checked = overridden;
@@ -399,7 +436,7 @@ function renderWeek(today, dates) {
         control.append(check); wrap.append(control);
       }
       if (field === "paidTarget") {
-        if (!isManual() && !overridden) {
+        if (provider && !overridden) {
           const value = document.createElement("span"); value.textContent = fmt(weeklyPaidTarget(date));
           wrap.append(value); cell.append(wrap); continue;
         }
@@ -440,12 +477,11 @@ function renderWeek(today, dates) {
     }
   }
   const paidHelp = useWeeklyClockOut()
-    ? (isManual() ? "" : "Paychex shows the last clock-out when all punches for that day are closed. ") +
+    ? (provider ? `${currentMode().label} shows the last clock-out when all punches for that day are closed. ` : "") +
       "Enter today's clock-out when you're done working. Enter a future day's planned clock-out after its clock-in to set that day's paid hours, or leave it blank to use the paid target. "
-    : isManual()
-    ? "Past paid targets count as completed paid time. Set a paid target to 0 for a day off; clear it to restore the default. "
-    : "Completed days show recorded regular and overtime hours; today and future days show planned targets. Set a paid target to 0 for a day off; clear it to restore the default. ";
-  $("weekHelp").textContent = paidHelp + "Blank future clock-ins and unpaid times use today's values." + (isManual() ? "" : " Check a field to override it; enter missing values directly.");
+    : (provider ? "Completed days show recorded regular and overtime hours; today and future days show planned targets. "
+      : "Past paid targets count as completed paid time. ") + "Set a paid target to 0 for a day off; clear it to restore the default. ";
+  $("weekHelp").textContent = paidHelp + "Blank future clock-ins and unpaid times use today's values." + (provider ? " Check a field to override it; enter missing values directly." : "");
 }
 
 function calculate(redrawWeek = true) {
@@ -456,11 +492,11 @@ function calculate(redrawWeek = true) {
   const begin = dates[0], lastDay = dates.at(-1);
   const first = localDay(begin), last = localDay(lastDay);
   const inputs = data?.inputs;
-  if (!isManual() && inputs && (inputs.today !== today || inputs.first !== first || inputs.last !== last)) {
+  if (inputs && (inputs.today !== today || inputs.first !== first || inputs.last !== last)) {
     refresh();
     return;
   }
-  const target = isDaily() ? dailyTargetSeconds() : Math.max(0, Number(periodValues.week.target) || 0) * 3600;
+  const target = isDaily() ? dailyTargetSeconds() : Math.max(0, Number(periodTargets.week) || 0) * 3600;
   const previous = isDaily() ? 0 : weeklyPreviousPaid(dates, today, now);
   const completedToday = isDaily() ? null : weeklyClockOutOverride(now, now);
   const todayTarget = Math.max(0, target - previous - (completedToday?.paid ?? 0));
@@ -472,11 +508,10 @@ function calculate(redrawWeek = true) {
   const start = !isDaily() ? (weekClock.manual ? clockOnDate(now, weekClock.value) : weekClock.value)
     : useClockInput() ? clockOnDate(now, $("manualIn").value) : gatheredClockIn();
   const validStart = start !== null && start <= nowMs;
-  const dailyTarget = defaultDailyTarget();
   const estimate = !validStart ? null : isDaily()
     ? shiftEstimate(start, todayTarget, totalUnpaid, nowMs)
     : completedToday && todayTarget === 0 ? { out: completedToday.out, remaining: 0, workingRemaining: 0 }
-    : weeklyEstimate(start, todayTarget, totalUnpaid, nowMs, dailyTarget, dates, (date) => {
+    : weeklyEstimate(start, todayTarget, totalUnpaid, nowMs, dates, (date) => {
       const clock = weeklyField(date, "firstClockIn"), unpaid = weeklyField(date, "totalUnpaid");
       const hasUnpaid = !unpaid.manual || Object.hasOwn(unpaid.saved, "totalUnpaid");
       const clockOut = useWeeklyClockOut() && date > today ? weeklyField(date, "lastClockOut") : null;
@@ -507,69 +542,29 @@ function calculate(redrawWeek = true) {
     new Intl.DateTimeFormat([], { month: "short", day: "numeric", year: "numeric" }).formatRange(begin, lastDay);
   $("detail").textContent =
     (completedToday ? "Today's paid time: " + fmt(completedToday.paid) + ". " : "") +
-    (!isManual() && takenUnpaid === null ? "Unpaid time unavailable. Using your entered total. " : "") +
+    (hasProvider() && takenUnpaid === null ? "Unpaid time unavailable. Using your entered total. " : "") +
     (start !== null && !validStart ? "Clock-in must not be in the future. " : "");
 }
 
-async function loadCachedTimecard() {
-  const requestId = refreshId;
-  const key = "capturedTimecard:paychex";
+async function loadCachedTimecard(source, provider, label, isCurrent) {
+  const key = "capturedTimecard:" + source;
   const saved = await chrome.storage.local.get(key);
-  if (requestId !== refreshId) return;
+  if (!isCurrent()) return;
   const capture = saved[key];
-  if (capture?.source !== "paychex" || capture.schemaVersion !== 1 ||
-      capture.normalizationVersion !== 2 || !Number.isSafeInteger(capture.at) || !Array.isArray(capture.entries)) return;
+  if (capture?.source !== source || capture.schemaVersion !== 1 ||
+      capture.normalizationVersion !== provider.normalizationVersion || !Number.isSafeInteger(capture.at) || !Array.isArray(capture.entries)) return;
   const now = new Date();
   const today = localDay(now);
   const dates = isDaily() ? [now] : weekDates(now);
-  const result = window.summarizePaychexTimecard(capture, today, localDay(dates[0]), localDay(dates.at(-1)), now.getTime());
+  const result = provider.summarize(capture, today, localDay(dates[0]), localDay(dates.at(-1)), now.getTime());
   data = result;
-  $("paychexUpdatedAt").textContent = new Date(result.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  $("paychexUpdate").hidden = false;
+  $("providerUpdatedAt").textContent = new Date(result.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  $("providerUpdateHelp").textContent = `Open or reload your ${label} timecard to update.`;
+  $("providerUpdate").hidden = false;
   const count = isDaily() ? result.inputs.todayRecords : result.entries.length;
   setStatus(count ? `${count} cached timecard ${count === 1 ? "record" : "records"} loaded.`
     : "The cached timecard has no records for this period.", !count);
   calculate();
-}
-
-async function refreshPaychex() {
-  const requestId = refreshId;
-  const btn = $("refresh");
-  btn.disabled = true;
-  try {
-    const tabs = await chrome.tabs.query({
-      url: "https://paychex.centralservers.com/*",
-    });
-    if (requestId !== refreshId) return;
-    const tab = tabs.find((t) => t.active) || tabs[0];
-    if (!tab) throw Error("Open paychex.centralservers.com and sign in first.");
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id }, world: "ISOLATED",
-      func: (source) => { window.__workTimeSource = source; }, args: ["paychex"],
-    });
-    if (requestId !== refreshId) return;
-    // Install the receiver before the bridge can emit a capture.
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ["relay.js"],
-      world: "ISOLATED",
-    });
-    if (requestId !== refreshId) return;
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: [modes.paychex.bridge],
-      world: "MAIN",
-    });
-    if (requestId !== refreshId) return;
-    await loadCachedTimecard();
-    if (requestId === refreshId && !data) {
-      setStatus("No timecard data. Reload the timecard in Paychex, then refresh.", true);
-    }
-  } catch (e) {
-    if (requestId === refreshId) setStatus(e.message, true);
-  } finally {
-    if (requestId === refreshId) btn.disabled = false;
-  }
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -585,15 +580,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     "dailyTargetOverride",
     "start",
     "target",
-    "break",
     "breakUnit",
     "timeUnit",
-    "manualTotalUnpaid",
-    "paychexAdditionalUnpaid",
+    ...unpaidKeys,
     "manualIn",
     "manualEnabled",
     "unpaidOverride",
-    "paychexUnpaidOverride",
     "capturePaused",
   ]);
   function applyTheme(dark, palette, cache = true) {
@@ -611,14 +603,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       // Saving in chrome.storage still works without the optional paint cache.
     }
   }
-  $("countdownMode").addEventListener("change", () => {
-    chrome.storage.local.set({ countdownMode: $("countdownMode").value });
-    calculate();
-  });
-  $("weeklyPaidEntry").addEventListener("change", () => {
-    chrome.storage.local.set({ weeklyPaidEntry: $("weeklyPaidEntry").value });
-    calculate();
-  });
+  for (const id of ["countdownMode", "weeklyPaidEntry", "start"]) {
+    $(id).addEventListener("change", () => {
+      chrome.storage.local.set({ [id]: $(id).value });
+      calculate();
+    });
+  }
   for (const id of ["themePalette", "darkMode"]) {
     $(id).addEventListener("change", () => {
       const darkMode = $("darkMode").checked;
@@ -627,16 +617,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       chrome.storage.local.set({ darkMode, themePalette });
     });
   }
-  $("mode").replaceChildren();
-  for (const [value, mode] of Object.entries(modes)) {
+  for (const [value, mode] of Object.entries(calculatorModes)) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = mode.label;
     $("mode").append(option);
   }
   $("mode").addEventListener("change", () => {
-    chrome.storage.local.set({ mode: $("mode").value });
-    refresh(true);
+    mode = $("mode").value;
+    refresh(true, false, chrome.storage.local.set({ mode }).catch((error) => ({ error })));
   });
   const periodToggle = $("periodToggle");
   function updatePeriodToggle() {
@@ -647,7 +636,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("periodMode").value = value;
     updatePeriodToggle();
     chrome.storage.local.set({ periodMode: value });
-    if (isManual()) refreshManual();
+    if (!hasProvider()) calculate();
     else refresh();
   }
   $("periodMode").addEventListener("change", () => changePeriod($("periodMode").value));
@@ -655,7 +644,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   function updateTimeInputs() {
     for (const [period, id, max] of [["week", "weeklyTarget", 168], ["day", "dailyTarget", 24]]) {
       configureDurationInput($(id));
-      $(id).value = durationValue(Number(periodValues[period].target) * 3600);
+      $(id).value = durationValue(Number(periodTargets[period]) * 3600);
       $(id).max = max * 3600 / unitSeconds();
       $(id + "Label").textContent = (period === "week" ? "Weekly" : "Daily") + ` target (${unitLabel()})`;
     }
@@ -665,23 +654,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   function restoreWorkInputs(saved) {
     weeklyValues = saved.weeklyValues || {};
     dailyTargetOverride = saved.dailyTargetOverride || {};
-    unpaidValues.manual = saved.manualTotalUnpaid ?? "0";
-    unpaidValues.paychex = saved.paychexUnpaidOverride ?? "0";
+    unpaidValues = Object.fromEntries(unpaidKeys.map((key) => [key, saved[key] ?? "0"]));
     $("manualIn").value = saved.manualIn ?? "";
     $("manualEnabled").checked = !!saved.manualEnabled;
     $("unpaidOverride").checked = !!saved.unpaidOverride;
   }
   function restoreSettings(saved) {
     capturePaused = saved.capturePaused === true;
-    $("mode").value = Object.hasOwn(modes, saved.mode) ? saved.mode : "manual";
+    mode = Object.hasOwn(calculatorModes, saved.mode) ? saved.mode : defaultMode;
+    $("mode").value = mode;
     $("periodMode").value = saved.periodMode === "week" ? "week" : "day";
     $("countdownMode").value = saved.countdownMode === "elapsed" ? "elapsed" : "working";
     $("weeklyPaidEntry").value = saved.weeklyPaidEntry === "duration" ? "duration" : "clockOut";
     $("start").value = saved.start ?? "0";
     const unit = saved.timeUnit ?? saved.breakUnit;
     $("timeUnit").value = ["minutes", "hours"].includes(unit) ? unit : "hoursMinutes";
-    periodValues.week.target = saved.target ?? "40";
-    periodValues.day.target = saved.dailyTarget ?? "8";
+    periodTargets.week = saved.target ?? "40";
+    periodTargets.day = saved.dailyTarget ?? "8";
     applyTheme(saved.darkMode === true, saved.themePalette, saved.darkMode != null || saved.themePalette != null);
     restoreWorkInputs(saved);
     updatePeriodToggle();
@@ -695,21 +684,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   for (const [period, id, storageKey] of [["week", "weeklyTarget", "target"], ["day", "dailyTarget", "dailyTarget"]]) {
     $(id).addEventListener("change", () => {
       if (!$(id).reportValidity()) return;
-      periodValues[period].target = durationSeconds($(id).value) / 3600;
-      chrome.storage.local.set({ [storageKey]: periodValues[period].target });
+      periodTargets[period] = durationSeconds($(id).value) / 3600;
+      chrome.storage.local.set({ [storageKey]: periodTargets[period] });
       if (period === "day") updateDailyTargetInput();
       calculate();
     });
   }
-  $("start").addEventListener("change", () => {
-    chrome.storage.local.set({ start: $("start").value });
-    calculate();
-  });
   $("break").addEventListener("input", () => {
     if (!$("break").validity.valid) return;
     const value = unpaidMinutes();
-    unpaidValues[$("mode").value] = value;
-    chrome.storage.local.set({ [isManual() ? "manualTotalUnpaid" : "paychexUnpaidOverride"]: value });
+    const { unpaidKey } = currentMode();
+    unpaidValues[unpaidKey] = value;
+    chrome.storage.local.set({ [unpaidKey]: value });
     calculate();
   });
   $("break").addEventListener("change", () => $("break").reportValidity());
@@ -817,14 +803,18 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("closeSettings").addEventListener("click", () => showSettings(false));
   const clearDialog = $("clearCacheDialog"), confirmClear = $("confirmClearCache");
   const cancelClear = clearDialog.querySelector('[value="cancel"]'), cacheStatus = $("cacheStatus");
+  const providerNames = new Intl.ListFormat().format(
+    Object.values(calculatorModes).filter(({ provider }) => provider).map(({ label }) => label)
+  );
+  $("cacheHelp").textContent = `Clear cache deletes saved work inputs and ${providerNames} records. Clear data also resets all settings.`;
   let resetSettings = false;
   for (const id of ["clearCache", "clearData"]) {
     $(id).addEventListener("click", () => {
       resetSettings = id === "clearData";
       $("clearCacheTitle").textContent = resetSettings ? "Clear all extension data?" : "Clear saved work data?";
       $("clearCacheHelp").textContent = resetSettings
-        ? "Permanently delete saved work inputs and Paychex records, reset all settings, and return to Manual mode."
-        : "Delete saved work inputs and Paychex records. Settings are kept and Paychex capture pauses until you refresh.";
+        ? `Permanently delete saved work inputs and ${providerNames} records, reset all settings, and return to ${calculatorModes[defaultMode].label} mode.`
+        : `Delete saved work inputs and ${providerNames} records. Settings are kept and ${providerNames} capture pauses until you refresh.`;
       confirmClear.textContent = $(id).textContent;
       cacheStatus.textContent = "";
       clearDialog.showModal();
@@ -841,14 +831,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       await integrationQueue;
       capturePaused = true;
       await chrome.storage.local.set({ capturePaused });
-      await configureCapture("manual");
+      await configureCapture();
       await stopIntegrations();
       if (resetSettings) {
         await chrome.storage.local.clear();
       } else {
         const stored = await chrome.storage.local.get(null);
-        const inputs = ["weeklyValues", "dailyTargetOverride", "manualIn", "manualEnabled", "manualTotalUnpaid",
-          "unpaidOverride", "paychexUnpaidOverride", "paychexAdditionalUnpaid", "break"];
+        const inputs = ["weeklyValues", "dailyTargetOverride", "manualIn", "manualEnabled",
+          "unpaidOverride", ...unpaidKeys, "paychexAdditionalUnpaid", "break"];
         await chrome.storage.local.remove(Object.keys(stored).filter((key) =>
           inputs.includes(key) || key.startsWith("capturedTimecard:")));
       }
@@ -866,7 +856,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         restoreWorkInputs({});
         updateDailyTargetInput();
       }
-      $("paychexUpdatedAt").textContent = "";
+      $("providerUpdatedAt").textContent = "";
       refresh();
       cacheStatus.textContent = resetSettings ? "All data cleared. Default settings restored." : "Saved work data cleared.";
       cacheStatus.dataset.state = "ok";

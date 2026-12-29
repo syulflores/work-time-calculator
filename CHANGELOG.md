@@ -2,6 +2,10 @@
 
 All notable changes are documented here automatically by git-semver-hooks.
 
+## 0.11.6
+
+- fix: reworked mode switching code and condensed readme
+
 ## 0.11.5
 
 - fix: improved privacy wording and styling
