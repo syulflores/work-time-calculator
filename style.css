@@ -341,7 +341,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .disclosure, #detail, .foot { color: var(--muted); font-size: 12px; }
 .disclosure, #detail { margin: 8px 0 0; }
 .disclosure summary { width: fit-content; min-height: 24px; padding-block: 3px; color: var(--accent); }
-.disclosure p { max-width: 66ch; margin: 4px 0 0; }
+.disclosure p { margin: 4px 0 0; }
 .disclosure p + p { margin-top: 8px; }
 .foot { margin: 12px 0 0; }
 

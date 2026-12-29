@@ -2,6 +2,10 @@
 
 All notable changes are documented here automatically by git-semver-hooks.
 
+## 0.11.5
+
+- fix: improved privacy wording and styling
+
 ## 0.11.4
 
 - fix: updated focus styling for input and dropdown fields

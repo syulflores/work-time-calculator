@@ -148,6 +148,7 @@ function refresh(requestAccess = false, resumeCapture = false) {
   updateClockInput();
   $("providerClockIn").textContent = "?";
   $("refresh").textContent = isManual() ? "Recalculate" : "Refresh from Paychex";
+  $("manualNotice").hidden = !isManual();
   $("paychexNotice").hidden = isManual();
   for (const id of ["worked", "remaining", "out"]) $(id).textContent = "?";
   $("period").textContent = "";
